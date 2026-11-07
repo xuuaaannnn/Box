@@ -215,6 +215,7 @@ dependencies {
         exclude group: 'stax', module: 'stax-api'
         exclude group: 'xpp3', module: 'xpp3'
     }
+    testImplementation 'junit:junit:4.13.2'
     configurations {
         configureEach {
             exclude group: 'xpp3', module: 'xpp3'

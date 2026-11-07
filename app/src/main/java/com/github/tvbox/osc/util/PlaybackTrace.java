@@ -5,13 +5,21 @@ import android.text.TextUtils;
 import android.util.Log;
 
 import com.github.tvbox.osc.BuildConfig;
+import com.github.tvbox.osc.base.App;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class PlaybackTrace {
     private static final String TAG = "PlaybackTrace";
     private static final AtomicLong NEXT_ID = new AtomicLong(1);
+    private static final int DUMP_MAX_BYTES = 64 * 1024;
+    private static final int DUMP_MAX_FILES = 20;
 
     private PlaybackTrace() {
     }
@@ -30,13 +38,55 @@ public final class PlaybackTrace {
 
     public static void event(String sessionId, String event, String detail) {
         if (!BuildConfig.PLAYBACK_TRACE_ENABLED) return;
-        Log.i(TAG, "session=" + safeSession(sessionId) + " event=" + event + (TextUtils.isEmpty(detail) ? "" : " " + detail));
+        Log.i(TAG, "session=" + safeSession(sessionId) + " event=" + safe(event)
+                + (TextUtils.isEmpty(detail) ? "" : " " + safe(detail)));
     }
 
     public static void error(String sessionId, String event, Throwable error) {
         if (!BuildConfig.PLAYBACK_TRACE_ENABLED) return;
         String message = error == null ? "" : error.getClass().getSimpleName() + ":" + safe(error.getMessage());
         Log.e(TAG, "session=" + safeSession(sessionId) + " event=" + event + " error=" + message, error);
+    }
+
+    /**
+     * F0 证据留痕：debug 构建（PLAYBACK_TRACE_ENABLED=true）下将播放列表正文截断至 64KB
+     * 落盘到 filesDir/m3u8-trace/，用于抓取含广告样本并比对净化前后差异；
+     * release 构建直接返回，永不持久化正文。目录内最多保留最近 20 份，防止无限膨胀。
+     */
+    public static void dumpPlaylist(String sessionId, String tag, String content) {
+        if (!BuildConfig.PLAYBACK_TRACE_ENABLED) return;
+        if (content == null) return;
+        File dir = new File(App.getInstance().getFilesDir(), "m3u8-trace");
+        if (!dir.exists() && !dir.mkdirs()) {
+            Log.e(TAG, "dumpPlaylist: cannot create dir " + dir.getAbsolutePath());
+            return;
+        }
+        pruneDumpDir(dir);
+        byte[] data = content.getBytes(StandardCharsets.UTF_8);
+        int len = Math.min(data.length, DUMP_MAX_BYTES);
+        try (FileOutputStream fos = new FileOutputStream(new File(dir, safeSession(sessionId) + "-" + tag + ".m3u8"))) {
+            fos.write(data, 0, len);
+            fos.flush();
+        } catch (Exception e) {
+            // 留痕失败不得影响播放链路，但必须显式记录，禁止静默吞错
+            Log.e(TAG, "dumpPlaylist failed tag=" + tag, e);
+        }
+    }
+
+    private static void pruneDumpDir(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null || files.length < DUMP_MAX_FILES) return;
+        Arrays.sort(files, new Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                return Long.compare(a.lastModified(), b.lastModified());
+            }
+        });
+        for (int i = 0; i <= files.length - DUMP_MAX_FILES; i++) {
+            if (!files[i].delete()) {
+                Log.e(TAG, "pruneDumpDir: failed to delete " + files[i].getName());
+            }
+        }
     }
 
     public static String type(String url) {

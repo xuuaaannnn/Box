@@ -256,6 +256,12 @@ public class PlayFragment extends BaseLazyFragment {
             public void recover(String reason, long position, int playState, long tcpSpeed) {
                 recoverPlayback(reason, position, playState, tcpSpeed);
             }
+
+            @Override
+            public void giveUp(String reason, long position, int playState, long tcpSpeed) {
+                PlaybackTrace.event(playSessionId, "RECOVER_GIVEUP", "reason=" + reason + " state=" + playState + " position=" + position + " speed=" + tcpSpeed);
+                errorWithRetry("播放持续卡顿，请重试或切换线路", false);
+            }
         });
         mPlayLoadTip = findViewById(R.id.play_load_tip);
         mPlayLoading = findViewById(R.id.play_loading);
@@ -712,12 +718,10 @@ public class PlayFragment extends BaseLazyFragment {
     void playUrl(String url, HashMap<String, String> headers) {
         PlaybackTrace.event(playSessionId, "PLAY_URL", "url=" + PlaybackTrace.type(url) + " headers=" + (headers == null ? 0 : headers.size()));
         lastPlaybackHeaders = headers == null ? null : new HashMap<>(headers);
+        lastPlayUrl = url;
         boolean m3u8Like = url.contains("://127.0.0.1/") || M3U8.isM3u8Like(url);
-        if (!Hawk.get(HawkConfig.VIDEO_PURIFY, true) && !m3u8Like) {
-            startPlayUrl(url, headers);
-            return;
-        }
-        if (!m3u8Like) {
+        // 单一判定（修复 VIDEO_PURIFY 死代码）：非 m3u8 直连；m3u8 且开启净化（默认开）走 fetch→purify→proxy 链路
+        if (!m3u8Like || !Hawk.get(HawkConfig.VIDEO_PURIFY, true)) {
             startPlayUrl(url, headers);
             return;
         }
@@ -730,8 +734,8 @@ public class PlayFragment extends BaseLazyFragment {
                 hheaders.put(s.getKey(), s.getValue());
             }
         }
-
-
+        PlaybackTrace.event(playSessionId, "M3U8_FETCH_START", "url=" + PlaybackTrace.type(url));
+        final long fetchStart = System.currentTimeMillis();
         OkGo.<String>get(url)
                 .tag("m3u8-1")
                 .headers(hheaders)
@@ -739,7 +743,8 @@ public class PlayFragment extends BaseLazyFragment {
                     @Override
                     public void onSuccess(Response<String> response) {
                         String content = response.body();
-                        if (!content.startsWith("#EXTM3U")) {
+                        PlaybackTrace.event(playSessionId, "M3U8_FETCH_DONE", "bytes=" + (content == null ? -1 : content.length()) + " ms=" + (System.currentTimeMillis() - fetchStart));
+                        if (content == null || !content.startsWith("#EXTM3U")) {
                             startPlayUrl(url, headers);
                             return;
                         }
@@ -773,19 +778,12 @@ public class PlayFragment extends BaseLazyFragment {
                             }
                         }
                         if ("".equals(forwardurl)) {
-                            int ilast = url.lastIndexOf('/');
-
-                            String baseUrl = url.substring(0, ilast + 1);
-                            String proxyContent = M3U8.purify(baseUrl, content);
-                            PlaybackTrace.event(playSessionId, "M3U8_PROXY_READY", "base=" + PlaybackTrace.type(baseUrl));
-                            if (proxyContent == null) proxyContent = content;
-                            proxyContent = M3U8.resolveAll(baseUrl, proxyContent);
-                            proxyContent = M3U8.proxySegments("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8-proxy?url=", proxyContent);
-                            RemoteServer.putM3u8Session(playSessionId, proxyContent);
-                            startPlayUrl("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8/" + playSessionId + ".m3u8", headers);
+                            proxyPurifiedM3u8(url, content, headers);
                             return;
                         }
                         final String finalforwardurl = forwardurl;
+                        PlaybackTrace.event(playSessionId, "M3U8_FETCH_START", "url=" + PlaybackTrace.type(finalforwardurl) + " hop=forward");
+                        final long forwardFetchStart = System.currentTimeMillis();
                         OkGo.<String>get(forwardurl)
                                 .tag("m3u8-2")
                                 .headers(hheaders)
@@ -793,16 +791,12 @@ public class PlayFragment extends BaseLazyFragment {
                                     @Override
                                     public void onSuccess(Response<String> response) {
                                         String content = response.body();
-                                        int ilast = finalforwardurl.lastIndexOf('/');
-                                        String baseUrl = finalforwardurl.substring(0, ilast + 1);
-                                        String proxyContent = M3U8.purify(baseUrl, content);
-                                        PlaybackTrace.event(playSessionId, "M3U8_PROXY_READY", "base=" + PlaybackTrace.type(baseUrl));
-
-                                        if (proxyContent == null) proxyContent = content;
-                                        proxyContent = M3U8.resolveAll(baseUrl, proxyContent);
-                                        proxyContent = M3U8.proxySegments("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8-proxy?url=", proxyContent);
-                                        RemoteServer.putM3u8Session(playSessionId, proxyContent);
-                                        startPlayUrl("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8/" + playSessionId + ".m3u8", headers);
+                                        PlaybackTrace.event(playSessionId, "M3U8_FETCH_DONE", "bytes=" + (content == null ? -1 : content.length()) + " ms=" + (System.currentTimeMillis() - forwardFetchStart) + " hop=forward");
+                                        if (content == null || !content.startsWith("#EXTM3U")) {
+                                            startPlayUrl(url, headers);
+                                            return;
+                                        }
+                                        proxyPurifiedM3u8(finalforwardurl, content, headers);
                                     }
 
                                     @Override
@@ -813,6 +807,7 @@ public class PlayFragment extends BaseLazyFragment {
                                     @Override
                                     public void onError(Response<String> response) {
                                         super.onError(response);
+                                        PlaybackTrace.event(playSessionId, "M3U8_FETCH_FAIL", "hop=forward");
                                         startPlayUrl(url, headers);
                                     }
                                 });
@@ -826,9 +821,31 @@ public class PlayFragment extends BaseLazyFragment {
                     @Override
                     public void onError(Response<String> response) {
                         super.onError(response);
+                        PlaybackTrace.event(playSessionId, "M3U8_FETCH_FAIL", "");
                         startPlayUrl(url, headers);
                     }
                 });
+    }
+
+    /**
+     * 净化 → 绝对化 → 分片代理化 → 存入会话 → 以 127.0.0.1 本地地址起播。
+     * 无广告时 purifyDetailed 返回 content=null，原始内容透传走同一代理链路，行为与修复前一致；
+     * 超大播放列表（>2MB 字符）跳过净化仅做代理（低端机内存保护）。
+     */
+    private void proxyPurifiedM3u8(String sourceUrl, String content, HashMap<String, String> headers) {
+        int ilast = sourceUrl.lastIndexOf('/');
+        String baseUrl = sourceUrl.substring(0, ilast + 1);
+        M3U8.PurifyOutcome outcome = M3U8.purifyDetailed(baseUrl, content);
+        PlaybackTrace.event(playSessionId, "M3U8_PURIFY_RESULT", "mode=" + outcome.mode + " ads=" + outcome.adCount
+                + " ms=" + outcome.costMs + (outcome.error.length() == 0 ? "" : " error=" + outcome.error));
+        PlaybackTrace.dumpPlaylist(playSessionId, "raw", content);
+        if (outcome.content != null) PlaybackTrace.dumpPlaylist(playSessionId, "purified", outcome.content);
+        String proxyContent = outcome.content == null ? content : outcome.content;
+        proxyContent = M3U8.resolveAll(baseUrl, proxyContent);
+        proxyContent = M3U8.proxySegments("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8-proxy?url=", proxyContent);
+        RemoteServer.putM3u8Session(playSessionId, proxyContent);
+        PlaybackTrace.event(playSessionId, "M3U8_PROXY_READY", "base=" + PlaybackTrace.type(baseUrl));
+        startPlayUrl("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8/" + playSessionId + ".m3u8", headers);
     }
 
     void startPlayUrl(String url, HashMap<String, String> headers) {
@@ -914,6 +931,11 @@ public class PlayFragment extends BaseLazyFragment {
         PlaybackTrace.event(playSessionId, "RECOVER_PLAYBACK", "reason=" + reason + " state=" + playState + " position=" + position + " speed=" + tcpSpeed);
         setTip("播放卡住，正在恢复", true, false);
         HashMap<String, String> headers = lastPlaybackHeaders == null ? null : new HashMap<>(lastPlaybackHeaders);
+        // m3u8 卡死恢复：重跑 playUrl 重新拉取并净化（广告分片 URL 常已过期，复用旧本地地址会在同一边界再卡死）
+        if (!TextUtils.isEmpty(lastPlayUrl) && !lastPlayUrl.contains("://127.0.0.1/") && M3U8.isM3u8Like(lastPlayUrl)) {
+            playUrl(lastPlayUrl, headers);
+            return;
+        }
         startPlayUrl(videoURL, headers);
     }
 
@@ -1259,6 +1281,8 @@ public class PlayFragment extends BaseLazyFragment {
     private String playSessionId;
     private PlaybackWatchdog playbackWatchdog;
     private HashMap<String, String> lastPlaybackHeaders;
+    /** 最近一次传入 playUrl 的原始地址（远端），供卡死恢复时重新拉取+净化 */
+    private String lastPlayUrl;
 
     public void playNext(boolean inProgress) {
         boolean hasNext = true;

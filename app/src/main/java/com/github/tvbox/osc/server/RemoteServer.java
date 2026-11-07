@@ -14,6 +14,7 @@ import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.event.ServerEvent;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.OkGoHelper;
+import com.github.tvbox.osc.util.PlaybackTrace;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -30,12 +31,11 @@ import java.io.FileOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
-import java.net.SocketTimeoutException;
-import java.net.URLDecoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -75,6 +75,10 @@ public class RemoteServer extends NanoHTTPD {
     public static String artist;
     private static final Response.IStatus HTTP_BAD_GATEWAY = new SimpleStatus(502, "Bad Gateway");
     private static final Response.IStatus HTTP_GATEWAY_TIMEOUT = new SimpleStatus(504, "Gateway Timeout");
+    /** /m3u8-proxy：幂等 GET 最多两次；每次 OkHttp callTimeout=2s，总失败窗口约 4s。 */
+    private static final int M3U8_PROXY_MAX_ATTEMPTS = 2;
+    /** 流式投递兜底预算；专用 client 的 2s callTimeout 是更严格的上限。 */
+    private static final long M3U8_PROXY_STREAM_BUDGET_MS = 4500;
 
     public RemoteServer(int port, Context context) {
         super(port);
@@ -342,15 +346,14 @@ public class RemoteServer extends NanoHTTPD {
             if (url == null || url.length() == 0) {
                 return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_REQUEST, NanoHTTPD.MIME_PLAINTEXT, "missing url");
             }
-            url = URLDecoder.decode(url, "UTF-8");
-
+            // NanoHTTPD getParms() 已 URL-decode 一次；此处必须直接使用，避免签名参数二次解码。
             Request.Builder builder = new Request.Builder().url(url).get();
             String range = session.getHeaders().get("range");
             if (range != null && range.length() > 0) builder.header("Range", range);
             String userAgent = session.getHeaders().get("user-agent");
             if (userAgent != null && userAgent.length() > 0) builder.header("User-Agent", userAgent);
 
-            upstream = OkGoHelper.getDefaultClient().newCall(builder.build()).execute();
+            upstream = executeUpstreamWithRetry(builder.build(), started);
             ResponseBody body = upstream.body();
             Response.IStatus status = statusForCode(upstream.code());
             if (!upstream.isSuccessful()) {
@@ -379,14 +382,40 @@ public class RemoteServer extends NanoHTTPD {
             return response;
         } catch (Throwable th) {
             closeQuietly(upstream);
+            long elapsed = SystemClock.elapsedRealtime() - started;
             if (isTimeout(th)) {
+                traceSegmentFail("504", elapsed, th);
                 return NanoHTTPD.newFixedLengthResponse(HTTP_GATEWAY_TIMEOUT, NanoHTTPD.MIME_PLAINTEXT, "upstream timeout");
             }
             if (isClientAbort(th)) {
+                traceSegmentFail("client-abort", elapsed, th);
                 return NanoHTTPD.newFixedLengthResponse(Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "client aborted");
             }
+            traceSegmentFail("502", elapsed, th);
             return NanoHTTPD.newFixedLengthResponse(HTTP_BAD_GATEWAY, NanoHTTPD.MIME_PLAINTEXT, th.getMessage() == null ? "proxy error" : th.getMessage());
         }
+    }
+
+    /**
+     * 幂等 GET 快速失败策略：使用全调用 2s 硬超时的专用 client，失败重试 1 次后向上抛出，
+     * 最坏约 4s 由调用方映射 502/504，使 ffmpeg reconnect 有机会介入。
+     */
+    private static okhttp3.Response executeUpstreamWithRetry(Request request, long started) throws IOException {
+        IOException lastError = null;
+        for (int attempt = 1; attempt <= M3U8_PROXY_MAX_ATTEMPTS; attempt++) {
+            try {
+                return OkGoHelper.getM3u8ProxyClient().newCall(request).execute();
+            } catch (IOException e) {
+                lastError = e;
+                PlaybackTrace.event(null, "M3U8_PROXY_SEGMENT_RETRY", "attempt=" + attempt + " ms=" + (SystemClock.elapsedRealtime() - started) + " err=" + e.getClass().getSimpleName());
+            }
+        }
+        // lastError 必非 null（循环至少执行一次且全部失败才会走到这里）
+        throw lastError == null ? new IOException("upstream execute failed") : lastError;
+    }
+
+    private static void traceSegmentFail(String status, long elapsedMs, Throwable th) {
+        PlaybackTrace.event(null, "M3U8_PROXY_SEGMENT_FAIL", "status=" + status + " ms=" + elapsedMs + " err=" + (th == null ? "none" : th.getClass().getSimpleName()));
     }
 
     private Response.IStatus statusForCode(int code) {
@@ -396,7 +425,8 @@ public class RemoteServer extends NanoHTTPD {
 
     private static boolean isTimeout(Throwable th) {
         while (th != null) {
-            if (th instanceof SocketTimeoutException) return true;
+            // OkHttp callTimeout 使用 InterruptedIOException("timeout")，普通读超时是其子类 SocketTimeoutException。
+            if (th instanceof InterruptedIOException) return true;
             th = th.getCause();
         }
         return false;
@@ -455,14 +485,18 @@ public class RemoteServer extends NanoHTTPD {
 
     private static class UpstreamInputStream extends FilterInputStream {
         private final okhttp3.Response response;
+        private final long started;
+        private boolean budgetExceeded;
 
         UpstreamInputStream(InputStream inputStream, okhttp3.Response response) {
             super(inputStream);
             this.response = response;
+            this.started = SystemClock.elapsedRealtime();
         }
 
         @Override
         public int read() throws IOException {
+            checkStreamBudget();
             try {
                 return super.read();
             } catch (IOException e) {
@@ -473,11 +507,22 @@ public class RemoteServer extends NanoHTTPD {
 
         @Override
         public int read(byte[] b, int off, int len) throws IOException {
+            checkStreamBudget();
             try {
                 return super.read(b, off, len);
             } catch (IOException e) {
                 if (isClientAbort(e)) return -1;
                 throw e;
+            }
+        }
+
+        /** 慢速滴漏型上游可无限绕过单次 read 超时；总预算超时后强制失败，让 ffmpeg 走 reconnect */
+        private void checkStreamBudget() throws IOException {
+            if (budgetExceeded) return;
+            if (SystemClock.elapsedRealtime() - started > M3U8_PROXY_STREAM_BUDGET_MS) {
+                budgetExceeded = true;
+                PlaybackTrace.event(null, "M3U8_PROXY_SEGMENT_FAIL", "status=stream-budget ms=" + M3U8_PROXY_STREAM_BUDGET_MS);
+                throw new IOException("upstream stream budget exceeded");
             }
         }
 

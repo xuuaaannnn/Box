@@ -6,13 +6,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 public class VideoParseRuler {
 
     private static final HashMap<String, ArrayList<ArrayList<String>>> HOSTS_RULE = new HashMap<>();
     private static final HashMap<String, ArrayList<ArrayList<String>>> HOSTS_FILTER = new HashMap<>();
-    private static final HashMap<String, ArrayList<String>> HOSTS_REGEX = new HashMap<>();
+    private static final ConcurrentHashMap<String, ArrayList<String>> HOSTS_REGEX = new ConcurrentHashMap<>();
     private static final HashMap<String, ArrayList<String>> HOSTS_SCRIPT = new HashMap<>();
     public static void clearRule() {
         HOSTS_RULE.clear();
@@ -55,15 +56,24 @@ public class VideoParseRuler {
     }
 
     public static void addHostRegex(String host, ArrayList<String> regex) {
-        if (regex == null || regex.size() == 0) return;
-        ArrayList<String> temp = new ArrayList<>();
-        if (HOSTS_REGEX.get(host) != null && HOSTS_REGEX.get(host).size() > 0) temp = HOSTS_REGEX.get(host);
-        temp.addAll(regex);
-        HOSTS_REGEX.put(host, temp);
+        if (host == null || regex == null || regex.size() == 0) return;
+        // copy-on-write：读者拿到不可变快照，配置热加载不会与 purify 迭代/读取相互破坏。
+        while (true) {
+            ArrayList<String> previous = HOSTS_REGEX.get(host);
+            ArrayList<String> updated = new ArrayList<>();
+            if (previous != null) updated.addAll(previous);
+            updated.addAll(regex);
+            if (previous == null) {
+                if (HOSTS_REGEX.putIfAbsent(host, updated) == null) return;
+            } else if (HOSTS_REGEX.replace(host, previous, updated)) {
+                return;
+            }
+        }
     }
 
     public static HashMap<String, ArrayList<String>> getHostsRegex() {
-        return HOSTS_REGEX;
+        // map 与每个 value 均为快照；已发布 value 不再原地修改。
+        return new HashMap<>(HOSTS_REGEX);
     }
 
     public static boolean checkIsVideoForParse(String webUrl, String url) {

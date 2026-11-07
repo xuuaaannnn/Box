@@ -149,9 +149,38 @@ public class OkGoHelper {
 
     static OkHttpClient defaultClient = null;
     static OkHttpClient noRedirectClient = null;
+    private static volatile OkHttpClient m3u8ProxyClient = null;
+    /** 单次 /m3u8-proxy 调用（含 body）硬上限；RemoteServer 最多两次尝试，总窗口约 4s。 */
+    private static final long M3U8_PROXY_CALL_TIMEOUT_MS = 2000;
 
     public static OkHttpClient getDefaultClient() {
         return defaultClient;
+    }
+
+    /**
+     * m3u8 分片代理（/m3u8-proxy）专用 client：2s 全调用硬超时（含 body），
+     * 不随全局 defaultClient 的超时调整而漂移；复用共享（有界）dispatcher/连接池，
+     * 避免每请求新建线程。懒加载双检锁，避免依赖 OkGoHelper.init() 的调用时序。
+     */
+    public static OkHttpClient getM3u8ProxyClient() {
+        OkHttpClient client = m3u8ProxyClient;
+        if (client == null) {
+            // 构建放在锁外：锁内只做引用发布，避免持锁执行 SSL/Hawk 初始化；
+            // 极端并发下可能重复构建，代价仅为多一个临时 client 实例，可接受
+            OkHttpClient built = newSharedBuilder()
+                    .callTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .connectTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .readTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .writeTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .build();
+            synchronized (OkGoHelper.class) {
+                client = m3u8ProxyClient;
+                if (client == null) {
+                    m3u8ProxyClient = client = built;
+                }
+            }
+        }
+        return client;
     }
 
     public static OkHttpClient getNoRedirectClient() {

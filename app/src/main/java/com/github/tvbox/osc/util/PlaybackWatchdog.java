@@ -27,6 +27,8 @@ public final class PlaybackWatchdog {
     private boolean firstFrameSeen;
     private long lastPosition;
     private long lastProgressAt;
+    private long bufferingStartedAt;
+    private long bufferingPosition;
 
     private final Runnable firstFrameCheck = new Runnable() {
         @Override
@@ -58,6 +60,8 @@ public final class PlaybackWatchdog {
             recovered = false;
         }
         firstFrameSeen = false;
+        bufferingStartedAt = -1L;
+        bufferingPosition = 0L;
         lastPosition = readPosition();
         lastProgressAt = SystemClock.elapsedRealtime();
 
@@ -74,6 +78,7 @@ public final class PlaybackWatchdog {
         }
         active = false;
         paused = false;
+        bufferingStartedAt = -1L;
     }
 
     public void pause() {
@@ -96,12 +101,18 @@ public final class PlaybackWatchdog {
 
     public void onPlayStateChanged(int playState) {
         if (!active) return;
+        if (playState == VideoView.STATE_BUFFERING) {
+            beginBufferingWindow();
+            return;
+        }
         if (playState == VideoView.STATE_PLAYING) {
+            endBufferingWindow("playing");
             markFirstFrame();
             touchProgress();
             return;
         }
         if (playState == VideoView.STATE_BUFFERED) {
+            endBufferingWindow("buffered");
             touchProgress();
             return;
         }
@@ -155,8 +166,10 @@ public final class PlaybackWatchdog {
 
     private void recover(String reason, int state, long tcpSpeed) {
         if (recovered) {
-            PlaybackTrace.event(sessionId, "WATCHDOG_SKIP", "reason=" + reason + " state=" + state);
-            stop("already-recovered");
+            // 同会话已恢复过一次仍再次卡死：不再无限黑屏，显式上抛终态由 UI 层报错/换源
+            PlaybackTrace.event(sessionId, "WATCHDOG_GIVEUP", "reason=" + reason + " state=" + state);
+            stop("giveup");
+            callback.giveUp(reason, readPosition(), state, tcpSpeed);
             return;
         }
         recovered = true;
@@ -167,6 +180,22 @@ public final class PlaybackWatchdog {
         long position = readPosition();
         PlaybackTrace.event(sessionId, "WATCHDOG_RECOVER", "reason=" + reason + " state=" + state + " position=" + position + " speed=" + tcpSpeed);
         callback.recover(reason, position, state, tcpSpeed);
+    }
+
+    private void beginBufferingWindow() {
+        if (bufferingStartedAt >= 0L) return;
+        bufferingStartedAt = SystemClock.elapsedRealtime();
+        bufferingPosition = readPosition();
+        PlaybackTrace.event(sessionId, "PLAYER_BUFFERING_START", "position=" + bufferingPosition);
+    }
+
+    private void endBufferingWindow(String outcome) {
+        if (bufferingStartedAt < 0L) return;
+        long duration = Math.max(0L, SystemClock.elapsedRealtime() - bufferingStartedAt);
+        PlaybackTrace.event(sessionId, "PLAYER_BUFFERING_END", "outcome=" + outcome
+                + " durationMs=" + duration + " fromPosition=" + bufferingPosition
+                + " position=" + readPosition());
+        bufferingStartedAt = -1L;
     }
 
     private void markFirstFrame() {
@@ -198,5 +227,8 @@ public final class PlaybackWatchdog {
 
     public interface Callback {
         void recover(String reason, long position, int playState, long tcpSpeed);
+
+        /** 单次自动恢复后仍在同位置卡死：终态上报，UI 层必须给出明确错误而非无限黑屏 */
+        void giveUp(String reason, long position, int playState, long tcpSpeed);
     }
 }
