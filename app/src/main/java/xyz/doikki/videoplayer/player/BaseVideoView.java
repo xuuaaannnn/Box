@@ -111,6 +111,24 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
      * OnStateChangeListener集合，保存了所有开发者设置的监听器
      */
     protected List<OnStateChangeListener> mOnStateChangeListeners;
+    private RenderedFirstFrameListener renderedFirstFrameListener;
+    private AudioPlaybackStartedListener audioPlaybackStartedListener;
+
+    public interface RenderedFirstFrameListener {
+        void onRenderedFirstFrame();
+    }
+
+    public interface AudioPlaybackStartedListener {
+        void onAudioPlaybackStarted();
+    }
+
+    public void setRenderedFirstFrameListener(RenderedFirstFrameListener listener) {
+        renderedFirstFrameListener = listener;
+    }
+
+    public void setAudioPlaybackStartedListener(AudioPlaybackStartedListener listener) {
+        audioPlaybackStartedListener = listener;
+    }
 
     /**
      * 进度管理器，设置之后播放器会记录播放进度，以便下次播放恢复进度
@@ -256,7 +274,28 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
      */
     protected void initPlayer() {
         mMediaPlayer = mPlayerFactory.createPlayer(getContext());
-        mMediaPlayer.setPlayerEventListener(this);
+        final P eventPlayer = mMediaPlayer;
+        mMediaPlayer.setPlayerEventListener(new AbstractPlayer.PlayerEventListener() {
+            private boolean isCurrent() { return mMediaPlayer == eventPlayer; }
+            @Override public void onError(int code, String msg) {
+                if (isCurrent()) BaseVideoView.this.onError(code, msg);
+            }
+            @Override public void onCompletion() {
+                if (isCurrent()) BaseVideoView.this.onCompletion();
+            }
+            @Override public void onInfo(int what, int extra) {
+                if (isCurrent()) BaseVideoView.this.onInfo(what, extra);
+            }
+            @Override public void onPrepared() {
+                if (isCurrent()) BaseVideoView.this.onPrepared();
+            }
+            @Override public void onAudioPlaybackStarted() {
+                if (isCurrent()) BaseVideoView.this.onAudioPlaybackStarted();
+            }
+            @Override public void onVideoSizeChanged(int width, int height) {
+                if (isCurrent()) BaseVideoView.this.onVideoSizeChanged(width, height);
+            }
+        });
         setInitOptions();
         mMediaPlayer.initPlayer();
         setOptions();
@@ -541,6 +580,14 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
         }
     }
 
+    /** Audio liveness only: no rendered-first-frame listener or measurement event is fired. */
+    @Override
+    public void onAudioPlaybackStarted() {
+        setPlayState(STATE_PLAYING);
+        mPlayerContainer.setKeepScreenOn(true);
+        if (audioPlaybackStartedListener != null) audioPlaybackStartedListener.onAudioPlaybackStarted();
+    }
+
     /**
      * 停止播放
      */
@@ -563,6 +610,7 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
             case AbstractPlayer.MEDIA_INFO_RENDERING_START: // 视频/音频开始渲染
                 setPlayState(STATE_PLAYING);
                 mPlayerContainer.setKeepScreenOn(true);
+                if (renderedFirstFrameListener != null) renderedFirstFrameListener.onRenderedFirstFrame();
                 break;
             case AbstractPlayer.MEDIA_INFO_VIDEO_ROTATION_CHANGED:
                 if (mRenderView != null) mRenderView.setVideoRotation(extra);

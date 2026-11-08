@@ -134,7 +134,8 @@ public class SubtitleLoader {
 
     private static SubtitleLoadSuccessResult loadFromRemote(final String remoteSubtitlePath)
             throws IOException, FatalParsingException, Exception {
-        Log.d(TAG, "parseRemote: remoteSubtitlePath = " + remoteSubtitlePath);
+        // Remote subtitle URLs can carry signatures/cookies; never persist the full URL in logs.
+        Log.d(TAG, "parseRemote: remote subtitle");
         String referer = "";
         if (remoteSubtitlePath.contains("alicloud") || remoteSubtitlePath.contains("aliyundrive")) {
             referer = "https://www.aliyundrive.com/";
@@ -146,6 +147,8 @@ public class SubtitleLoader {
                 .headers("Referer", referer)
                 .headers("User-Agent", ua)
                 .execute();
+        try {
+        if (response.body() == null) throw new IOException("empty subtitle response");
         byte[] bytes = response.body().bytes();
         UniversalDetector detector = new UniversalDetector(null);
         detector.handleData(bytes, 0, bytes.length);
@@ -184,6 +187,9 @@ public class SubtitleLoader {
         subtitleLoadSuccessResult.content = content;
         subtitleLoadSuccessResult.subtitlePath = remoteSubtitlePath;
         return subtitleLoadSuccessResult;
+        } finally {
+            response.close();
+        }
     }
 
     private static SubtitleLoadSuccessResult loadFromLocal(final String localSubtitlePath)

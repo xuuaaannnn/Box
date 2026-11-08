@@ -19,7 +19,6 @@ import com.github.tvbox.osc.bean.LiveChannelItem;
 import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.server.ControlManager;
-import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.util.AES;
 import com.github.tvbox.osc.util.AdBlocker;
 import com.github.tvbox.osc.util.DefaultConfig;
@@ -28,6 +27,7 @@ import com.github.tvbox.osc.util.M3U8;
 import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.VideoParseRuler;
+import com.github.tvbox.osc.util.parser.SuperParse;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -138,8 +138,9 @@ public class ApiConfig {
     }
 
     public void loadConfig(boolean useCache, LoadConfigCallback callback, Activity activity) {
-        // Embedded Source : Update in Strings.xml if required
-        String apiUrl = Hawk.get(HawkConfig.API_URL, HomeActivity.getRes().getString(R.string.app_source));
+        if (callback == null) throw new IllegalArgumentException("callback == null");
+        // Embedded source comes from Application Resources, never a concrete Activity singleton.
+        String apiUrl = Hawk.get(HawkConfig.API_URL, App.getInstance().getString(R.string.app_source));
         if (apiUrl.isEmpty()) {
             callback.error("源地址为空");
             return;
@@ -666,6 +667,16 @@ public class ApiConfig {
                 ijkCodes.get(0).selected(true);
             }
         }
+        LinkedHashMap<String, HashMap<String, String>> parserDefinitions = new LinkedHashMap<>();
+        for (ParseBean parseBean : parseBeanList) {
+            if (parseBean == null || "SuperParse".equals(parseBean.getUrl())) continue;
+            HashMap<String, String> definition = new HashMap<>();
+            definition.put("url", parseBean.getUrl());
+            definition.put("type", String.valueOf(parseBean.getType()));
+            definition.put("ext", parseBean.getExt());
+            parserDefinitions.put(parseBean.getName(), definition);
+        }
+        SuperParse.reload(parserDefinitions);
     }
 
     private void putLiveHistory(String url) {

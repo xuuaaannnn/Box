@@ -4,6 +4,7 @@ import android.os.Process;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -24,6 +25,10 @@ public final class AppExecutors {
 
     public static ExecutorService newSingle(String owner) {
         return Executors.newSingleThreadExecutor(factory(owner));
+    }
+
+    public static ScheduledExecutorService newSingleScheduled(String owner) {
+        return Executors.newSingleThreadScheduledExecutor(factory(owner));
     }
 
     private static ThreadFactory factory(String prefix) {

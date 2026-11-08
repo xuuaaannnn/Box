@@ -2,42 +2,39 @@ package com.github.tvbox.osc.util;
 
 import com.bumptech.glide.Glide;
 import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.core.player.PreparingGuardCore;
 
+/** Android effects derived exclusively from the shared preparing-ID state machine. */
 public final class PlaybackResourceGuard {
-    private static boolean imagesPaused;
+    private static final PreparingGuardCore CORE = new PreparingGuardCore(pause -> {
+        OkGoHelper.tuneForPlayback(pause);
+        if (pause) Glide.with(App.getInstance()).pauseRequestsRecursive();
+        else Glide.with(App.getInstance()).resumeRequestsRecursive();
+        PlaybackTrace.event(null, "RESOURCE_GUARD", "images=" + (pause ? "paused" : "resumed"));
+    });
 
     private PlaybackResourceGuard() {
     }
 
-    public static synchronized void enterPlayback(String sessionId) {
-        OkGoHelper.tuneForPlayback(true);
-        if (imagesPaused) return;
-        try {
-            Glide.with(App.getInstance()).pauseRequestsRecursive();
-            imagesPaused = true;
-            PlaybackTrace.event(sessionId, "RESOURCE_GUARD", "images=paused");
-        } catch (Throwable th) {
-            PlaybackTrace.error(sessionId, "RESOURCE_GUARD_PAUSE", th);
-        }
+    public static void enterPlayback(String sessionId) {
+        CORE.enter(sessionId);
     }
 
-    public static synchronized void onFirstFrame(String sessionId) {
-        resumeImages(sessionId, "first-frame");
+    public static void switchPlayback(String oldSessionId, String newSessionId) {
+        CORE.switchSession(oldSessionId, newSessionId);
     }
 
-    public static synchronized void leavePlayback(String sessionId, String reason) {
-        resumeImages(sessionId, reason);
+    public static void onFirstFrame(String sessionId) {
+        CORE.onRenderedFirstFrame(sessionId);
     }
 
-    private static void resumeImages(String sessionId, String reason) {
-        OkGoHelper.tuneForPlayback(false);
-        if (!imagesPaused) return;
-        try {
-            Glide.with(App.getInstance()).resumeRequestsRecursive();
-            imagesPaused = false;
-            PlaybackTrace.event(sessionId, "RESOURCE_GUARD", "images=resumed reason=" + reason);
-        } catch (Throwable th) {
-            PlaybackTrace.error(sessionId, "RESOURCE_GUARD_RESUME", th);
-        }
+    public static void onAudioPlaybackStarted(String sessionId) {
+        // Audio has no video first frame; real start releases preparing without an OBS first-frame event.
+        CORE.leave(sessionId);
+    }
+
+    public static void leavePlayback(String sessionId, String reason) {
+        CORE.leave(sessionId);
+        PlaybackTrace.event(sessionId, "RESOURCE_GUARD_LEAVE", "reason=" + PlaybackTrace.type(reason));
     }
 }

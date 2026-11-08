@@ -167,6 +167,9 @@ public abstract class AbstractPlayer {
 
         void onPrepared();
 
+        /** Real audio playback start; deliberately distinct from rendered video first-frame. */
+        void onAudioPlaybackStarted();
+
         void onVideoSizeChanged(int width, int height);
 
     }

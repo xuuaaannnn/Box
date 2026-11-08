@@ -34,6 +34,8 @@ import com.yanzhenjie.andserver.Server;
 import java.io.File;
 import java.util.concurrent.TimeUnit;
 
+import xyz.doikki.videoplayer.ijk.IjkPlayer;
+
 import io.github.inflationx.calligraphy3.CalligraphyConfig;
 import io.github.inflationx.calligraphy3.CalligraphyInterceptor;
 import io.github.inflationx.viewpump.ViewPump;
@@ -182,6 +184,7 @@ public class App extends MultiDexApplication {
     public void onTerminate() {
         super.onTerminate();
         JsLoader.destroy();
+        IjkPlayer.shutdownReleaseQueue();
     }
 
     public void setDashData(String data) {

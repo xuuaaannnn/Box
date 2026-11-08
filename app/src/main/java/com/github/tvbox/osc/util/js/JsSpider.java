@@ -33,6 +33,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 
 public class JsSpider extends Spider {
@@ -44,6 +46,8 @@ public class JsSpider extends Spider {
     private final String key;
     private final String api;
     private boolean cat;
+    private Global global;
+    private final AtomicBoolean destroyed = new AtomicBoolean();
 
     public JsSpider(String key, String api, Class<?> cls) throws Exception {
         this.key = "J" + MD5.encode(key);
@@ -53,7 +57,8 @@ public class JsSpider extends Spider {
         initializeJS();
     }
     public void cancelByTag() {
-        Connect.cancelByTag("js_okhttp_tag");
+        Global current = global;
+        if (current != null) current.cancelRequests();
     }
 
     private void submit(Runnable runnable) {
@@ -89,7 +94,8 @@ public class JsSpider extends Spider {
             if (cat) call("init", submit(() -> cfg(extend)).get());
             else call("init", Json.valid(extend) ? ctx.parse(extend) : extend);
         }catch (Exception e){
-
+            // Keep SpiderNull-style fallback while exposing a non-sensitive initialization failure.
+            LOG.i("JS init failed: " + e.getClass().getSimpleName());
         }
     }
 
@@ -188,10 +194,19 @@ public class JsSpider extends Spider {
 
     @Override
     public void destroy() {
-        submit(() -> {
-            executor.shutdownNow();
-            ctx.destroy();
-        });
+        if (!destroyed.compareAndSet(false, true)) return;
+        try {
+            submit(() -> {
+                if (global != null) {
+                    global.close();
+                } else {
+                    executor.shutdown();
+                    if (ctx != null) ctx.destroy();
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            LOG.e(new IllegalStateException("QuickJS spider executor stopped before destroy", rejected));
+        }
     }
 
     private static final String SPIDER_STRING_CODE = "import * as spider from '%s'\n\n" +
@@ -282,7 +297,8 @@ public class JsSpider extends Spider {
             }
         });
 
-        ctx.getGlobalObject().bind(new Global(executor));
+        global = new Global(executor);
+        ctx.getGlobalObject().bind(global);
 
         JSObject local = ctx.createJSObject();
         ctx.getGlobalObject().set("local", local);

@@ -31,13 +31,18 @@ public class JsLoader {
 
     public static void destroy() {
         for (Spider spider : spiders.values()){
-            spider.cancelByTag();
-            spider.destroy();
+            try {
+                spider.cancelByTag();
+                spider.destroy();
+            } catch (RuntimeException closeError) {
+                LOG.e(closeError);
+            }
         }
-    }
-    public void clear() {
         spiders.clear();
         classes.clear();
+    }
+    public void clear() {
+        destroy();
     }
 
     public static void stopAll() {
@@ -97,28 +102,20 @@ public class JsLoader {
                 }
             }
         }
-        try {
-            Response response = OkGo.<File>get(jar).execute();
-            InputStream is = response.body().byteStream();
-            OutputStream os = new FileOutputStream(cache);
-            try {
+        try (Response response = OkGo.<File>get(jar).execute()) {
+            if (!response.isSuccessful() || response.body() == null) return null;
+            try (InputStream is = response.body().byteStream();
+                 OutputStream os = new FileOutputStream(cache)) {
                 byte[] buffer = new byte[2048];
                 int length;
                 while ((length = is.read(buffer)) > 0) {
                     os.write(buffer, 0, length);
                 }
-            } finally {
-                try {
-                    is.close();
-                    os.close();
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
             }
             loadClassLoader(cache.getAbsolutePath(), key);
             return classes.get(key);
         } catch (Throwable e) {
-            e.printStackTrace();
+            LOG.e(e);
         }
         return null;
     }

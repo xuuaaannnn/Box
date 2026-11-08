@@ -53,7 +53,9 @@ public class AlistDriveDialog extends BaseDialog {
                 initSavedData(etUrl, config, "url");
                 initSavedData(etInitPath, config, "initPath");
                 initSavedData(etPassword, config, "password");
-            }catch (Exception ex) { }
+            }catch (Exception ex) {
+                // Invalid saved optional JSON leaves the edit fields at their existing defaults.
+            }
         }
         findViewById(R.id.btnConfirm).setOnClickListener(new View.OnClickListener() {
             @Override

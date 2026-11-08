@@ -10,6 +10,8 @@ import android.view.View;
 
 import androidx.annotation.NonNull;
 
+import com.github.tvbox.osc.core.resource.SurfaceAttachment;
+
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.render.IRenderView;
 import xyz.doikki.videoplayer.render.MeasureHelper;
@@ -17,7 +19,7 @@ import xyz.doikki.videoplayer.render.MeasureHelper;
 public class SurfaceRenderView extends SurfaceView implements IRenderView, SurfaceHolder.Callback {
     private MeasureHelper mMeasureHelper;
 
-    private AbstractPlayer mMediaPlayer;
+    private final SurfaceAttachment attachment = new SurfaceAttachment();
 
     public SurfaceRenderView(Context context) {
         super(context);
@@ -40,7 +42,8 @@ public class SurfaceRenderView extends SurfaceView implements IRenderView, Surfa
 
     @Override
     public void attachToPlayer(@NonNull AbstractPlayer player) {
-        this.mMediaPlayer = player;
+        AbstractPlayer old = (AbstractPlayer) attachment.attach(player);
+        if (old != null) old.setDisplay(null);
     }
 
     @Override
@@ -75,7 +78,9 @@ public class SurfaceRenderView extends SurfaceView implements IRenderView, Surfa
 
     @Override
     public void release() {
-
+        AbstractPlayer old = (AbstractPlayer) attachment.release();
+        if (old != null) old.setDisplay(null);
+        getHolder().removeCallback(this);
     }
 
     @Override
@@ -93,15 +98,13 @@ public class SurfaceRenderView extends SurfaceView implements IRenderView, Surfa
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        if (mMediaPlayer != null) {
-            mMediaPlayer.setDisplay(holder);
-        }
+        AbstractPlayer player = (AbstractPlayer) attachment.player();
+        if (player != null && attachment.attachDisplay(player, holder)) player.setDisplay(holder);
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        /*if (mMediaPlayer != null) {
-            mMediaPlayer.setDisplay(null);
-        }*/
+        AbstractPlayer old = (AbstractPlayer) attachment.destroyed(holder);
+        if (old != null) old.setDisplay(null);
     }
 }

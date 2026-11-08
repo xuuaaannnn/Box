@@ -43,8 +43,10 @@ import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.bean.VodSeriesGroup;
 import com.github.tvbox.osc.cache.RoomDataManger;
+import com.github.tvbox.osc.core.history.HistoryRepository;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.controller.VodController;
+import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.server.PlayService;
 import com.github.tvbox.osc.ui.adapter.SeriesAdapter;
 import com.github.tvbox.osc.ui.adapter.SeriesFlagAdapter;
@@ -123,6 +125,15 @@ public class DetailActivity extends BaseActivity {
     private TvRecyclerView mSeriesGroupView;
     private LinearLayout mEmptyPlayList;
     private SourceViewModel sourceViewModel;
+    private HistoryRepository<HistorySnapshot> historyRepository;
+    static final class HistorySnapshot {
+        final String sourceKey;
+        final VodInfo vodInfo;
+        HistorySnapshot(String sourceKey, VodInfo vodInfo) {
+            this.sourceKey = sourceKey;
+            this.vodInfo = vodInfo;
+        }
+    }
     private Movie.Video mVideo;
     private VodInfo vodInfo;
     private SeriesFlagAdapter seriesFlagAdapter;
@@ -560,9 +571,16 @@ public class DetailActivity extends BaseActivity {
     }
 
     private void jumpToPlay() {
+        jumpToPlay(false);
+    }
+
+    private void jumpToPlay(boolean automaticPreview) {
         if (vodInfo != null && vodInfo.seriesMap.get(vodInfo.playFlag).size() > 0) {
             preFlag = vodInfo.playFlag;
             Bundle bundle = new Bundle();
+            VodInfo.VodSeries selected = vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.getplayIndex());
+            bundle.putString("playbackTraceSessionId",
+                    PlaybackTrace.beginTrigger(firstsourceKey, vodInfo.playFlag, selected.url, automaticPreview));
             //保存历史
             insertVod(firstsourceKey, vodInfo);
             bundle.putString("sourceKey", sourceKey);
@@ -816,7 +834,7 @@ public class DetailActivity extends BaseActivity {
 
                         refreshList();
                         if (showPreview) {
-                            jumpToPlay();
+                            jumpToPlay(true);
                             llPlayerFragmentContainer.setVisibility(View.VISIBLE);
                             llPlayerFragmentContainerBlock.setVisibility(View.VISIBLE);
                             llPlayerFragmentContainerBlock.requestFocus();
@@ -1095,12 +1113,27 @@ public class DetailActivity extends BaseActivity {
         } catch (Throwable th) {
             vodInfo.playNote = "";
         }
-        RoomDataManger.insertVodRecord(sourceKey, vodInfo);
-        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_HISTORY_REFRESH));
+        final VodInfo snapshot = RoomDataManger.snapshotVodInfo(vodInfo);
+        if (historyRepository == null) {
+            historyRepository = new HistoryRepository<>(AppExecutors.newSingle("detail-history"),
+                    value -> RoomDataManger.insertVodRecord(value.sourceKey, value.vodInfo));
+        }
+        // The writer is long-lived, but every submission owns the source selected for that click.
+        historyRepository.submit(new HistorySnapshot(sourceKey, snapshot), (sequence, errorClass) -> {
+            if (sequence > 0 && errorClass.isEmpty()) {
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_HISTORY_REFRESH));
+            } else {
+                android.util.Log.e("DetailActivity", "history write failed: " + errorClass);
+            }
+        });
     }
 
     @Override
     protected void onDestroy() {
+        if (historyRepository != null) {
+            historyRepository.close();
+            historyRepository = null;
+        }
         super.onDestroy();
         // 注销广播接收器
         if (mHomeKeyReceiver != null) {

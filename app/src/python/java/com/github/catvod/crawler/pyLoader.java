@@ -29,6 +29,14 @@ public class pyLoader implements IPyLoader {
 
     @Override
     public void clear() {
+        for (Spider spider : spiders.values()) {
+            try {
+                spider.cancelByTag();
+                spider.destroy();
+            } catch (RuntimeException closeError) {
+                LOG.e(closeError);
+            }
+        }
         spiders.clear();
     }
 
@@ -54,6 +62,7 @@ public class pyLoader implements IPyLoader {
             return spiders.get(key);
         }
         try {
+            if (cls == null || !cls.contains(".py")) return new SpiderNull();
             if (ContextCompat.checkSelfPermission(App.getInstance(), Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                 Log.i("PyLoader", "无存储权限，终止执行");
                 return new SpiderNull();

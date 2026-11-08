@@ -113,6 +113,10 @@ public class SimpleSubtitleView extends TextView
         mSubtitleEngine.setPlaySubtitleCacheKey(cacheKey);
     }
 
+    public void setPlaybackGeneration(String generation) {
+        ((DefaultSubtitleEngine) mSubtitleEngine).setPlaybackGeneration(generation);
+    }
+
     public String getPlaySubtitleCacheKey() {
         return mSubtitleEngine.getPlaySubtitleCacheKey();
     }

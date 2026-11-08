@@ -8,6 +8,7 @@ import android.util.Log;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.MD5;
+import com.github.tvbox.osc.util.LOG;
 import com.lzy.okgo.OkGo;
 
 import org.json.JSONObject;
@@ -42,6 +43,14 @@ public class JarLoader {
     }
 
     public void clear() {
+        for (Spider spider : spiders.values()) {
+            try {
+                spider.cancelByTag();
+                spider.destroy();
+            } catch (RuntimeException closeError) {
+                LOG.e(closeError);
+            }
+        }
         spiders.clear();
         proxyMethods.clear();
         classLoaders.clear();
@@ -126,29 +135,20 @@ public class JarLoader {
                 }
             }
         }
-        try {
-            Response response = OkGo.<File>get(jar).execute();
-            assert response.body() != null;
-            InputStream is = response.body().byteStream();
-            OutputStream os = new FileOutputStream(cache);
-            try {
+        try (Response response = OkGo.<File>get(jar).execute()) {
+            if (!response.isSuccessful() || response.body() == null) return null;
+            try (InputStream is = response.body().byteStream();
+                 OutputStream os = new FileOutputStream(cache)) {
                 byte[] buffer = new byte[2048];
                 int length;
                 while ((length = is.read(buffer)) > 0) {
                     os.write(buffer, 0, length);
                 }
-            } finally {
-                try {
-                    is.close();
-                    os.close();
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
             }
             loadClassLoader(cache.getAbsolutePath(), key);
             return classLoaders.get(key);
         } catch (Throwable e) {
-            e.printStackTrace();
+            LOG.e(e);
         }
         return null;
     }

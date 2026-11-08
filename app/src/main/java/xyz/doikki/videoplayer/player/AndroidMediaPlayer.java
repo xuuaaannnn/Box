@@ -264,10 +264,8 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
     public void onPrepared(MediaPlayer mp) {
         mPlayerEventListener.onPrepared();
         start();
-        // 修复播放纯音频时状态出错问题
-        if (!isVideo()) {
-            mPlayerEventListener.onInfo(AbstractPlayer.MEDIA_INFO_RENDERING_START, 0);
-        }
+        // Audio start restores preparing on a separate plane; it is not rendered-first-frame.
+        if (!isVideo()) mPlayerEventListener.onAudioPlaybackStarted();
     }
 
     private boolean isVideo() {
@@ -304,7 +302,9 @@ public class AndroidMediaPlayer extends AbstractPlayer implements MediaPlayer.On
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 try {
                     audioSelected = mMediaPlayer.getSelectedTrack(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    // Older/vendor MediaPlayer may not expose selected tracks; -1 means none selected.
+                }
             }
             int index = 0;
             for (MediaPlayer.TrackInfo info : trackInfoArray) {

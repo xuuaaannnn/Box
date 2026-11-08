@@ -6,6 +6,7 @@ import android.util.Log;
 
 import com.github.tvbox.osc.BuildConfig;
 import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.core.playback.PlaybackTriggerTimeline;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -20,16 +21,42 @@ public final class PlaybackTrace {
     private static final AtomicLong NEXT_ID = new AtomicLong(1);
     private static final int DUMP_MAX_BYTES = 64 * 1024;
     private static final int DUMP_MAX_FILES = 20;
+    private static final int TRIGGER_CAPACITY = 64;
+    private static final PlaybackTriggerTimeline TRIGGERS = new PlaybackTriggerTimeline(TRIGGER_CAPACITY);
 
     private PlaybackTrace() {
     }
 
     public static String begin(String sourceKey, String playFlag, String url) {
-        String sessionId = String.format(Locale.US, "%d-%d", SystemClock.elapsedRealtime(), NEXT_ID.getAndIncrement());
+        return begin(null, sourceKey, playFlag, url);
+    }
+
+    public static String begin(String requestedSessionId, String sourceKey, String playFlag, String url) {
+        // Measurement origin and playback identity are different planes. A trigger can be retried,
+        // but every play needs a fresh opaque generation/preparing ID and permanent tombstone.
+        String sessionId = newSessionId();
         if (BuildConfig.PLAYBACK_TRACE_ENABLED) {
+            if (requestedSessionId != null && requestedSessionId.matches("[A-Za-z0-9_-]{8,128}")) {
+                TRIGGERS.link(sessionId, requestedSessionId);
+            }
             event(sessionId, "PLAY_INIT", "source=" + safe(sourceKey) + " flag=" + safe(playFlag) + " url=" + type(url));
         }
         return sessionId;
+    }
+
+    public static String beginTrigger(String sourceKey, String playFlag, String url, boolean automaticPreview) {
+        String sessionId = newSessionId();
+        String origin = automaticPreview ? "auto-preview" : "detail-click";
+        if (BuildConfig.PLAYBACK_TRACE_ENABLED) {
+            TRIGGERS.start(sessionId, origin, SystemClock.elapsedRealtime());
+            event(sessionId, automaticPreview ? "AUTO_PREVIEW_START" : "DETAIL_CLICK",
+                    "origin=" + origin + " source=" + safe(sourceKey) + " flag=" + safe(playFlag) + " url=" + type(url));
+        }
+        return sessionId;
+    }
+
+    private static String newSessionId() {
+        return String.format(Locale.US, "%d-%d", SystemClock.elapsedRealtime(), NEXT_ID.getAndIncrement());
     }
 
     public static void event(String sessionId, String event) {
@@ -38,14 +65,16 @@ public final class PlaybackTrace {
 
     public static void event(String sessionId, String event, String detail) {
         if (!BuildConfig.PLAYBACK_TRACE_ENABLED) return;
-        Log.i(TAG, "session=" + safeSession(sessionId) + " event=" + safe(event)
-                + (TextUtils.isEmpty(detail) ? "" : " " + safe(detail)));
+        String timing = TRIGGERS.timing(sessionId, event, SystemClock.elapsedRealtime());
+        String safeDetail = (TextUtils.isEmpty(detail) ? "" : " " + safe(detail)) + timing;
+        Log.i(TAG, "session=" + safeSession(sessionId) + " event=" + safe(event) + safeDetail);
     }
 
     public static void error(String sessionId, String event, Throwable error) {
         if (!BuildConfig.PLAYBACK_TRACE_ENABLED) return;
-        String message = error == null ? "" : error.getClass().getSimpleName() + ":" + safe(error.getMessage());
-        Log.e(TAG, "session=" + safeSession(sessionId) + " event=" + event + " error=" + message, error);
+        // Exception messages/stack traces can contain signed URLs or header values; log class only.
+        String message = error == null ? "" : error.getClass().getSimpleName();
+        Log.e(TAG, "session=" + safeSession(sessionId) + " event=" + safe(event) + " error=" + message);
     }
 
     /**
@@ -102,7 +131,7 @@ public final class PlaybackTrace {
     }
 
     private static String safeSession(String sessionId) {
-        return TextUtils.isEmpty(sessionId) ? "none" : sessionId;
+        return TextUtils.isEmpty(sessionId) ? "none" : safe(sessionId);
     }
 
     private static String safe(String value) {

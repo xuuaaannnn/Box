@@ -9,6 +9,7 @@ import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.crawler.SpiderNull;
+import com.github.tvbox.osc.core.source.LazyRuntime;
 
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.urlhttp.OKCallBack;
@@ -40,6 +41,7 @@ public class PythonLoader {
     private static PythonLoader sInstance;
     private Application app;
     private final HashMap<String, JSONObject> siteMap;
+    private final LazyRuntime pythonRuntime = new LazyRuntime();
     Python pyInstance;
     PyObject pyApp;
     Python.Platform androidPlatform;
@@ -81,17 +83,26 @@ public class PythonLoader {
         }
     }
 
-    public PythonLoader setApplication(Application app) {
+    /** Lightweight composition only; Chaquopy starts on the first actual .py spider. */
+    public synchronized PythonLoader setApplication(Application app) {
+        if (app == null) throw new IllegalArgumentException("app == null");
         this.app = app;
         setSdk(this.app);
-        if (pyInstance == null) {
-            if (!Python.isStarted()) {
-                androidPlatform = new AndroidPlatform(app);
-                Python.start(androidPlatform);
+        return this;
+    }
+
+    public PythonLoader ensureStarted() {
+        pythonRuntime.ensureStarted(() -> {
+            synchronized (this) {
+                if (app == null) throw new IllegalStateException("set application first");
+                if (!Python.isStarted()) {
+                    androidPlatform = new AndroidPlatform(app);
+                    Python.start(androidPlatform);
+                }
+                pyInstance = Python.getInstance();
+                pyApp = pyInstance.getModule("app");
             }
-            pyInstance = Python.getInstance();
-            pyApp = pyInstance.getModule("app");
-        }
+        });
         return this;
     }
 
@@ -121,7 +132,7 @@ public class PythonLoader {
     }
 
     public Spider getSpider(String key, String url) throws Exception {
-        if (app == null) throw new Exception("set application first");
+        ensureStarted();
         if (spiders.containsKey(key)) {
             PyLog.d(key + " :缓存加载成功！");
             return spiders.get(key);

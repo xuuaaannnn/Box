@@ -8,10 +8,14 @@ import android.os.Bundle;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
+import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.core.resource.BoundedCloseQueue;
+import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.util.PlayerHelper;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import tv.danmaku.ijk.media.player.IMediaPlayer;
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
@@ -28,6 +32,11 @@ public class IjkPlayer extends AbstractPlayer implements IMediaPlayer.OnErrorLis
     protected IjkMediaPlayer mMediaPlayer;
     private int mBufferedPercent;
     protected final Context mAppContext;
+    private static final BoundedCloseQueue RELEASE_QUEUE = new BoundedCloseQueue(2,
+            (handle, error) -> PlaybackTrace.error(null, "IJK_RELEASE", error));
+    private final AtomicBoolean releaseStarted = new AtomicBoolean();
+    private volatile BoundedCloseQueue.CloseHandle releaseHandle;
+    private Runnable releaseRetry;
 
     public IjkPlayer(Context context) {
         mAppContext = context;
@@ -135,22 +144,47 @@ public class IjkPlayer extends AbstractPlayer implements IMediaPlayer.OnErrorLis
 
     @Override
     public void release() {
-        mMediaPlayer.setOnErrorListener(null);
-        mMediaPlayer.setOnCompletionListener(null);
-        mMediaPlayer.setOnInfoListener(null);
-        mMediaPlayer.setOnBufferingUpdateListener(null);
-        mMediaPlayer.setOnPreparedListener(null);
-        mMediaPlayer.setOnVideoSizeChangedListener(null);
-        new Thread() {
-            @Override
-            public void run() {
-                try {
-                    mMediaPlayer.release();
-                } catch (Exception e) {
-                    e.printStackTrace();
+        if (!releaseStarted.compareAndSet(false, true)) return;
+        final IjkMediaPlayer player = mMediaPlayer;
+        if (player == null) return;
+        try {
+            player.setOnErrorListener(null);
+            player.setOnCompletionListener(null);
+            player.setOnInfoListener(null);
+            player.setOnBufferingUpdateListener(null);
+            player.setOnPreparedListener(null);
+            player.setOnVideoSizeChangedListener(null);
+        } catch (RuntimeException detachError) {
+            // Listener detach failures are explicit; native release still must be submitted.
+            PlaybackTrace.error(null, "IJK_LISTENER_DETACH", detachError);
+        }
+        final BoundedCloseQueue.CloseHandle handle = RELEASE_QUEUE.submit(player::release);
+        releaseHandle = handle;
+        releaseRetry = new Runnable() {
+            @Override public void run() {
+                if (handle.isClosed()) return;
+                BoundedCloseQueue.Status status = RELEASE_QUEUE.retry(handle);
+                if (status == BoundedCloseQueue.Status.QUEUE_FULL) {
+                    // Reuse one main-looper retry task per player; native release never runs on the UI thread.
+                    App.post(this, 10);
+                } else if (status == BoundedCloseQueue.Status.REJECTED) {
+                    PlaybackTrace.event(null, "IJK_RELEASE_REJECTED");
                 }
             }
-        }.start();
+        };
+        if (handle.status() == BoundedCloseQueue.Status.QUEUE_FULL) App.post(releaseRetry, 10);
+        if (handle.status() == BoundedCloseQueue.Status.REJECTED) {
+            PlaybackTrace.event(null, "IJK_RELEASE_REJECTED");
+        }
+    }
+
+    public static void shutdownReleaseQueue() {
+        try {
+            RELEASE_QUEUE.close();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            PlaybackTrace.error(null, "IJK_RELEASE_QUEUE_SHUTDOWN", interrupted);
+        }
     }
 
     @Override
@@ -227,11 +261,10 @@ public class IjkPlayer extends AbstractPlayer implements IMediaPlayer.OnErrorLis
 
     @Override
     public void onPrepared(IMediaPlayer mp) {
+        // Prepared/liveness is not a rendered video frame. Only native onInfo rendering-info
+        // may release preparing and record rendered-first-frame.
         mPlayerEventListener.onPrepared();
-        // 修复播放纯音频时状态出错问题
-        if (!isVideo()) {
-            mPlayerEventListener.onInfo(AbstractPlayer.MEDIA_INFO_RENDERING_START, 0);
-        }
+        if (!isVideo()) mPlayerEventListener.onAudioPlaybackStarted();
     }
 
     private boolean isVideo() {

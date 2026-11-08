@@ -91,6 +91,10 @@ import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.M3U8;
 import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.PlayerHelper;
+import com.github.tvbox.osc.core.playback.BoundedPreparationQueue;
+import com.github.tvbox.osc.core.playback.PlaybackGeneration;
+import com.github.tvbox.osc.core.playback.PreparedPlaylist;
+import com.github.tvbox.osc.core.player.PlaybackOrigin;
 import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.util.PlaybackWatchdog;
@@ -170,6 +174,7 @@ public class PlayActivity extends BaseActivity {
     public static final int BROADCAST_ACTION_NEXT = 2;
 
     ExecutorService executorService;
+    private BoundedPreparationQueue m3u8PreparationQueue;
     private DanmakuView mDanmuView;
     private DanmakuContext mDanmakuContext;
     private String danmuText;
@@ -276,6 +281,12 @@ public class PlayActivity extends BaseActivity {
                 PlaybackTrace.event(playSessionId, "RECOVER_GIVEUP", "reason=" + reason + " state=" + playState + " position=" + position + " speed=" + tcpSpeed);
                 errorWithRetry("播放持续卡顿，请重试或切换线路", false);
             }
+        });
+        mVideoView.setRenderedFirstFrameListener(() -> {
+            if (playbackWatchdog != null) playbackWatchdog.onRenderedFirstFrame();
+        });
+        mVideoView.setAudioPlaybackStartedListener(() -> {
+            if (playbackWatchdog != null) playbackWatchdog.onAudioPlaybackStarted();
         });
         mPlayLoadTip = findViewById(R.id.play_load_tip);
         mPlayLoading = findViewById(R.id.play_loading);
@@ -393,13 +404,13 @@ public class PlayActivity extends BaseActivity {
 
             @Override
             public void prepared() {
-                PlaybackTrace.event(playSessionId, "PLAYER_PREPARED");
+                PlaybackTrace.event(playSessionId, "PLAYER_PREPARED", "origin=" + playbackOrigin);
                 initSubtitleView();
             }
 
             @Override
             public void playStateChanged(int playState) {
-                PlaybackTrace.event(playSessionId, "PLAYER_STATE", "state=" + playState);
+                PlaybackTrace.event(playSessionId, "PLAYER_STATE", "origin=" + playbackOrigin + " state=" + playState);
                 if (playbackWatchdog != null) playbackWatchdog.onPlayStateChanged(playState);
             }
 
@@ -733,50 +744,47 @@ public class PlayActivity extends BaseActivity {
     }
 
     void playUrl(String url, HashMap<String, String> headers) {
-        PlaybackTrace.event(playSessionId, "PLAY_URL", "url=" + PlaybackTrace.type(url) + " headers=" + (headers == null ? 0 : headers.size()));
-        lastPlaybackHeaders = headers == null ? null : new HashMap<>(headers);
+        playUrl(playSessionId, url, headers);
+    }
+
+    void playUrl(String expectedSessionId, String url, HashMap<String, String> headers) {
+        final PlaybackGeneration generation = RemoteServer.playbackGeneration(PLAYBACK_OWNER, expectedSessionId);
+        if (generation == null || !expectedSessionId.equals(playSessionId)) return;
+        final HashMap<String, String> upstreamHeaders = headers == null ? null : new HashMap<>(headers);
+        PlaybackTrace.event(expectedSessionId, "PLAY_URL", "url=" + PlaybackTrace.type(url) + " headers=" + (headers == null ? 0 : headers.size()));
+        lastPlaybackHeaders = upstreamHeaders == null ? null : new HashMap<>(upstreamHeaders);
         lastPlayUrl = url;
         boolean m3u8Like = url.contains("://127.0.0.1/") || M3U8.isM3u8Like(url);
-        // 单一判定（修复 VIDEO_PURIFY 死代码）：非 m3u8 直连；m3u8 且开启净化（默认开）走 fetch→purify→proxy 链路
         if (!m3u8Like || !Hawk.get(HawkConfig.VIDEO_PURIFY, true)) {
-            startPlayUrl(url, headers);
+            startPlayUrl(expectedSessionId, url, upstreamHeaders);
             return;
         }
-        OkGo.getInstance().cancelTag("m3u8-1");
-        OkGo.getInstance().cancelTag("m3u8-2");
-        //remove ads in m3u8
+        OkGo.getInstance().cancelTag("m3u8-1:" + expectedSessionId);
+        OkGo.getInstance().cancelTag("m3u8-2:" + expectedSessionId);
         HttpHeaders hheaders = new HttpHeaders();
-        if (headers != null) {
-            for (Map.Entry<String, String> s : headers.entrySet()) {
-                hheaders.put(s.getKey(), s.getValue());
-            }
+        if (upstreamHeaders != null) {
+            for (Map.Entry<String, String> s : upstreamHeaders.entrySet()) hheaders.put(s.getKey(), s.getValue());
         }
-        PlaybackTrace.event(playSessionId, "M3U8_FETCH_START", "url=" + PlaybackTrace.type(url));
+        PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_START", "url=" + PlaybackTrace.type(url));
         final long fetchStart = System.currentTimeMillis();
         OkGo.<String>get(url)
-                .tag("m3u8-1")
+                .tag("m3u8-1:" + expectedSessionId)
                 .headers(hheaders)
                 .execute(new AbsCallback<String>() {
-                    @Override
-                    public void onSuccess(Response<String> response) {
+                    @Override public void onSuccess(Response<String> response) {
+                        if (!isPlaybackActive(expectedSessionId)) return;
                         String content = response.body();
-                        PlaybackTrace.event(playSessionId, "M3U8_FETCH_DONE", "bytes=" + (content == null ? -1 : content.length()) + " ms=" + (System.currentTimeMillis() - fetchStart));
+                        PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_DONE", "bytes=" + (content == null ? -1 : content.length()) + " ms=" + (System.currentTimeMillis() - fetchStart));
                         if (content == null || !content.startsWith("#EXTM3U")) {
-                            startPlayUrl(url, headers);
+                            startPlayUrl(expectedSessionId, url, upstreamHeaders);
                             return;
                         }
-
-                        String[] lines = null;
-                        if (content.contains("\r\n"))
-                            lines = content.split("\r\n", 10);
-                        else
-                            lines = content.split("\n", 10);
+                        String[] lines = content.contains("\r\n") ? content.split("\r\n", 10) : content.split("\n", 10);
                         String forwardurl = "";
                         boolean dealedFirst = false;
                         for (String line : lines) {
                             if (!"".equals(line) && line.charAt(0) != '#') {
                                 if (dealedFirst) {
-                                    //跳转行后还有内容，说明不需要跳转
                                     forwardurl = "";
                                     break;
                                 }
@@ -784,7 +792,7 @@ public class PlayActivity extends BaseActivity {
                                     if (line.startsWith("http://") || line.startsWith("https://")) {
                                         forwardurl = line;
                                     } else if (line.charAt(0) == '/') {
-                                        int ifirst = url.indexOf('/', 9);//skip https://, http://
+                                        int ifirst = url.indexOf('/', 9);
                                         forwardurl = url.substring(0, ifirst) + line;
                                     } else {
                                         int ilast = url.lastIndexOf('/');
@@ -795,86 +803,116 @@ public class PlayActivity extends BaseActivity {
                             }
                         }
                         if ("".equals(forwardurl)) {
-                            proxyPurifiedM3u8(url, content, headers);
+                            proxyPurifiedM3u8(expectedSessionId, generation, url, content, upstreamHeaders);
                             return;
                         }
                         final String finalforwardurl = forwardurl;
-                        PlaybackTrace.event(playSessionId, "M3U8_FETCH_START", "url=" + PlaybackTrace.type(finalforwardurl) + " hop=forward");
+                        PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_START", "url=" + PlaybackTrace.type(finalforwardurl) + " hop=forward");
                         final long forwardFetchStart = System.currentTimeMillis();
                         OkGo.<String>get(forwardurl)
-                                .tag("m3u8-2")
+                                .tag("m3u8-2:" + expectedSessionId)
                                 .headers(hheaders)
                                 .execute(new AbsCallback<String>() {
-                                    @Override
-                                    public void onSuccess(Response<String> response) {
+                                    @Override public void onSuccess(Response<String> response) {
+                                        if (!isPlaybackActive(expectedSessionId)) return;
                                         String content = response.body();
-                                        PlaybackTrace.event(playSessionId, "M3U8_FETCH_DONE", "bytes=" + (content == null ? -1 : content.length()) + " ms=" + (System.currentTimeMillis() - forwardFetchStart) + " hop=forward");
+                                        PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_DONE", "bytes=" + (content == null ? -1 : content.length()) + " ms=" + (System.currentTimeMillis() - forwardFetchStart) + " hop=forward");
                                         if (content == null || !content.startsWith("#EXTM3U")) {
-                                            startPlayUrl(url, headers);
+                                            startPlayUrl(expectedSessionId, url, upstreamHeaders);
                                             return;
                                         }
-                                        proxyPurifiedM3u8(finalforwardurl, content, headers);
+                                        proxyPurifiedM3u8(expectedSessionId, generation, finalforwardurl, content, upstreamHeaders);
                                     }
-
-                                    @Override
-                                    public String convertResponse(okhttp3.Response response) throws Throwable {
+                                    @Override public String convertResponse(okhttp3.Response response) throws Throwable {
+                                        if (response.body() == null) throw new java.io.IOException("empty m3u8 response");
                                         return response.body().string();
                                     }
-
-                                    @Override
-                                    public void onError(Response<String> response) {
+                                    @Override public void onError(Response<String> response) {
                                         super.onError(response);
-                                        PlaybackTrace.event(playSessionId, "M3U8_FETCH_FAIL", "hop=forward");
-                                        startPlayUrl(url, headers);
+                                        if (!isPlaybackActive(expectedSessionId)) return;
+                                        PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_FAIL", "hop=forward");
+                                        startPlayUrl(expectedSessionId, url, upstreamHeaders);
                                     }
                                 });
                     }
-
-                    @Override
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
+                    @Override public String convertResponse(okhttp3.Response response) throws Throwable {
+                        if (response.body() == null) throw new java.io.IOException("empty m3u8 response");
                         return response.body().string();
                     }
-
-                    @Override
-                    public void onError(Response<String> response) {
+                    @Override public void onError(Response<String> response) {
                         super.onError(response);
-                        PlaybackTrace.event(playSessionId, "M3U8_FETCH_FAIL", "");
-                        startPlayUrl(url, headers);
+                        if (!isPlaybackActive(expectedSessionId)) return;
+                        PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_FAIL", "");
+                        startPlayUrl(expectedSessionId, url, upstreamHeaders);
                     }
                 });
     }
 
-    /**
-     * 净化 → 绝对化 → 分片代理化 → 存入会话 → 以 127.0.0.1 本地地址起播。
-     * 无广告时 purifyDetailed 返回 content=null，原始内容透传走同一代理链路，行为与修复前一致；
-     * 超大播放列表（>2MB 字符）跳过净化仅做代理（低端机内存保护）。
-     */
-    private void proxyPurifiedM3u8(String sourceUrl, String content, HashMap<String, String> headers) {
+    private void proxyPurifiedM3u8(final String expectedSessionId, final PlaybackGeneration generation,
+                                   final String sourceUrl, final String content, final HashMap<String, String> headers) {
+        if (!isPlaybackActive(expectedSessionId)) return;
         int ilast = sourceUrl.lastIndexOf('/');
-        String baseUrl = sourceUrl.substring(0, ilast + 1);
-        M3U8.PurifyOutcome outcome = M3U8.purifyDetailed(baseUrl, content);
-        PlaybackTrace.event(playSessionId, "M3U8_PURIFY_RESULT", "mode=" + outcome.mode + " ads=" + outcome.adCount
-                + " ms=" + outcome.costMs + (outcome.error.length() == 0 ? "" : " error=" + outcome.error));
-        PlaybackTrace.dumpPlaylist(playSessionId, "raw", content);
-        if (outcome.content != null) PlaybackTrace.dumpPlaylist(playSessionId, "purified", outcome.content);
-        String proxyContent = outcome.content == null ? content : outcome.content;
-        proxyContent = M3U8.resolveAll(baseUrl, proxyContent);
-        proxyContent = M3U8.proxySegments("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8-proxy?url=", proxyContent);
-        RemoteServer.putM3u8Session(playSessionId, proxyContent);
-        PlaybackTrace.event(playSessionId, "M3U8_PROXY_READY", "base=" + PlaybackTrace.type(baseUrl));
-        startPlayUrl("http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8/" + playSessionId + ".m3u8", headers);
+        final String baseUrl = sourceUrl.substring(0, ilast + 1);
+        if (m3u8PreparationQueue == null) m3u8PreparationQueue = new BoundedPreparationQueue("activity-m3u8-prep", 4);
+        m3u8PreparationQueue.submit(
+                () -> isPlaybackActive(expectedSessionId) && RemoteServer.isPlaybackActive(generation),
+                () -> {
+                    M3U8.PurifyOutcome outcome = M3U8.purifyDetailed(baseUrl, content);
+                    PlaybackTrace.event(expectedSessionId, "M3U8_PURIFY_RESULT", "mode=" + outcome.mode + " ads=" + outcome.adCount
+                            + " ms=" + outcome.costMs + (outcome.error.length() == 0 ? "" : " error=" + outcome.error));
+                    PlaybackTrace.dumpPlaylist(expectedSessionId, "raw", content);
+                    if (outcome.content != null) PlaybackTrace.dumpPlaylist(expectedSessionId, "purified", outcome.content);
+                    Map<String, String> targets = new LinkedHashMap<>();
+                    String proxyBase = "http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8-proxy/" + expectedSessionId + "/";
+                    String proxyContent = M3U8.resolveAndProxySegments(baseUrl,
+                            outcome.content == null ? content : outcome.content, upstream -> {
+                                String id = java.util.UUID.randomUUID().toString();
+                                targets.put(id, upstream);
+                                return proxyBase + id;
+                            });
+                    return new PreparedPlaylist(proxyContent, outcome.content, outcome.mode, outcome.error,
+                            outcome.adCount, outcome.costMs, targets);
+                }, new BoundedPreparationQueue.Callback<PreparedPlaylist>() {
+                    @Override public void onReady(PreparedPlaylist prepared) {
+                        if (!isPlaybackActive(expectedSessionId) || !RemoteServer.isPlaybackActive(generation)) return;
+                        if (RemoteServer.putM3u8Session(generation, prepared.proxyContent, headers, prepared.targets) == null) return;
+                        PlaybackTrace.event(expectedSessionId, "M3U8_PROXY_READY", "base=" + PlaybackTrace.type(baseUrl));
+                        startPlayUrl(expectedSessionId, "http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8/"
+                                + expectedSessionId + ".m3u8", headers);
+                    }
+
+                    @Override public void onDropped(String reason) {
+                        if (("QUEUE_FULL".equals(reason) || !"STALE".equals(reason) && !"CLOSED".equals(reason))
+                                && isPlaybackActive(expectedSessionId)) {
+                            PlaybackTrace.event(expectedSessionId, "M3U8_PREP_FALLBACK", "reason=" + reason);
+                            startPlayUrl(expectedSessionId, sourceUrl, headers);
+                        }
+                    }
+                });
     }
 
     void startPlayUrl(String url, HashMap<String, String> headers) {
-        PlaybackTrace.event(playSessionId, "PLAYER_SET_SOURCE", "url=" + PlaybackTrace.type(url) + " headers=" + (headers == null ? 0 : headers.size()));
-        lastPlaybackHeaders = headers == null ? null : new HashMap<>(headers);
+        startPlayUrl(playSessionId, url, headers);
+    }
+
+    void startPlayUrl(String expectedSessionId, String url, HashMap<String, String> headers) {
+        final PlaybackGeneration generation = RemoteServer.playbackGeneration(PLAYBACK_OWNER, expectedSessionId);
+        if (generation == null || !expectedSessionId.equals(playSessionId)) return;
+        final HashMap<String, String> finalHeaders = headers == null ? null : new HashMap<>(headers);
+        final boolean forceExo = url.startsWith("data:application/dash+xml;base64,") || url.contains(".mpd") || url.contains("type=mpd");
+        final String traceOrigin = forceExo ? "exo" : PlaybackOrigin.forPlayerType(mVodPlayerCfg.optInt("pl", -1));
+        PlaybackTrace.event(expectedSessionId, "PLAYER_SET_SOURCE", "origin=" + traceOrigin + " url=" + PlaybackTrace.type(url) + " headers=" + (headers == null ? 0 : headers.size()));
+        lastPlaybackHeaders = finalHeaders == null ? null : new HashMap<>(finalHeaders);
         final String finalUrl = url;
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (!isPlaybackActive(expectedSessionId) || !RemoteServer.isPlaybackActive(generation)) return;
+                playbackOrigin = traceOrigin;
                 stopParse();
+                if (!isPlaybackActive(expectedSessionId)) return;
                 if (mVideoView != null) {
-                    PlaybackTrace.event(playSessionId, "RELEASE", "reason=set-source");
+                    PlaybackTrace.event(expectedSessionId, "RELEASE", "reason=set-source");
                     mVideoView.release();
                     if (finalUrl != null) {
                         String url = finalUrl;
@@ -884,7 +922,7 @@ public class PlayActivity extends BaseActivity {
                             // takagen99: Check for External Player
                             extPlay = false;
                             if (playerType >= 10) {
-                                PlaybackTrace.event(playSessionId, "EXTERNAL_PLAYER", "player=" + playerType);
+                                PlaybackTrace.event(expectedSessionId, "EXTERNAL_PLAYER", "player=" + playerType);
                                 VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.playIndex);
                                 String playTitle = mVodInfo.name + " : " + vs.name;
                                 setTip("调用外部播放器" + PlayerHelper.getPlayerName(playerType) + "进行播放", true, false);
@@ -892,17 +930,17 @@ public class PlayActivity extends BaseActivity {
                                 switch (playerType) {
                                     case 10: {
                                         extPlay = true;
-                                        callResult = MXPlayer.run(PlayActivity.this, url, playTitle, playSubtitle, headers);
+                                        callResult = MXPlayer.run(PlayActivity.this, url, playTitle, playSubtitle, finalHeaders);
                                         break;
                                     }
                                     case 11: {
                                         extPlay = true;
-                                        callResult = ReexPlayer.run(PlayActivity.this, url, playTitle, playSubtitle, headers);
+                                        callResult = ReexPlayer.run(PlayActivity.this, url, playTitle, playSubtitle, finalHeaders);
                                         break;
                                     }
                                     case 12: {
                                         extPlay = true;
-                                        callResult = Kodi.run(PlayActivity.this, url, playTitle, playSubtitle, headers);
+                                        callResult = Kodi.run(PlayActivity.this, url, playTitle, playSubtitle, finalHeaders);
                                         break;
                                     }
                                 }
@@ -923,14 +961,15 @@ public class PlayActivity extends BaseActivity {
                             PlayerHelper.updateCfg(mVideoView, mVodPlayerCfg);
                         }
                         mVideoView.setProgressKey(progressKey);
-                        if (headers != null) {
-                            mVideoView.setUrl(url, headers);
+                        if (!isPlaybackActive(expectedSessionId)) return;
+                        if (finalHeaders != null) {
+                            mVideoView.setUrl(url, finalHeaders);
                         } else {
                             mVideoView.setUrl(url);
                         }
                         mVideoView.start();
-                        PlaybackTrace.event(playSessionId, "PLAYER_START");
-                        if (playbackWatchdog != null) playbackWatchdog.start(playSessionId, url);
+                        PlaybackTrace.event(expectedSessionId, "PLAYER_START", "origin=" + traceOrigin);
+                        if (playbackWatchdog != null) playbackWatchdog.start(expectedSessionId, url, traceOrigin);
                         mController.resetSpeed();
                     }
                 }
@@ -1000,6 +1039,7 @@ public class PlayActivity extends BaseActivity {
         }
 
         mController.mSubtitleView.bindToMediaPlayer(mVideoView.getMediaPlayer());
+        mController.mSubtitleView.setPlaybackGeneration(playSessionId);
         mController.mSubtitleView.setPlaySubtitleCacheKey(subtitleCacheKey);
         String subtitlePathCache = (String) CacheManager.getCache(MD5.string2MD5(subtitleCacheKey));
         if (subtitlePathCache != null && !subtitlePathCache.isEmpty()) {
@@ -1042,8 +1082,16 @@ public class PlayActivity extends BaseActivity {
     private final Observer<JSONObject> mObserverPlayResult = new Observer<JSONObject>() {
         @Override
         public void onChanged(JSONObject info) {
+            if (info == null) return;
+            final String resultSessionId = info.optString(SourceViewModel.PLAY_SESSION_KEY, "");
+            if (!isPlaybackActive(resultSessionId)) return;
+            if (info.has(SourceViewModel.PLAY_ERROR_KEY)) {
+                PlaybackTrace.event(resultSessionId, "SOURCE_PLAY_RESULT", "ok=false error=" + info.optString(SourceViewModel.PLAY_ERROR_KEY));
+                errorWithRetry("获取播放信息错误", true);
+                return;
+            }
             if (info != null) {
-                PlaybackTrace.event(playSessionId, "SOURCE_PLAY_RESULT", "ok=true parse=" + info.optString("parse", "") + " url=" + PlaybackTrace.type(info.optString("url", "")));
+                PlaybackTrace.event(resultSessionId, "SOURCE_PLAY_RESULT", "ok=true parse=" + info.optString("parse", "") + " url=" + PlaybackTrace.type(info.optString("url", "")));
                 try {
                     progressKey = info.optString("proKey", null);
                     boolean parse = info.optString("parse", "1").equals("1");
@@ -1117,11 +1165,11 @@ public class PlayActivity extends BaseActivity {
                         initParse(flag, userJxList, playUrl, url);
                     } else {
                         mController.showParse(false);
-                        playUrl(playUrl + url, headers);
+                        playUrl(resultSessionId, playUrl + url, headers);
                     }
                     checkDanmu(danmaku);
                 } catch (Throwable th) {
-                    PlaybackTrace.error(playSessionId, "SOURCE_PLAY_RESULT", th);
+                    PlaybackTrace.error(resultSessionId, "SOURCE_PLAY_RESULT", th);
                     errorWithRetry("获取播放信息错误", true);
                 }
             } else {
@@ -1152,6 +1200,7 @@ public class PlayActivity extends BaseActivity {
             Bundle bundle = intent.getExtras();
             mVodInfo = (VodInfo) bundle.getSerializable("VodInfo");
             sourceKey = bundle.getString("sourceKey");
+            pendingTraceSessionId = bundle.getString("playbackTraceSessionId");
             sourceBean = ApiConfig.get().getSource(sourceKey);
             initPlayerCfg();
             play(false);
@@ -1366,7 +1415,7 @@ public class PlayActivity extends BaseActivity {
                 PlaybackTrace.event(playSessionId, "RELEASE", "reason=pip-close");
                 if (playbackWatchdog != null) playbackWatchdog.stop("pip-close");
                 PlaybackResourceGuard.leavePlayback(playSessionId, "pip-close");
-                RemoteServer.removeM3u8Session(playSessionId);
+                RemoteServer.removeM3u8Session(playbackGeneration);
                 mVideoView.release();
             }
             unregisterReceiver(pipActionReceiver);
@@ -1376,6 +1425,10 @@ public class PlayActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        if (m3u8PreparationQueue != null) {
+            m3u8PreparationQueue.close();
+            m3u8PreparationQueue = null;
+        }
         super.onDestroy();
         EventBus.getDefault().unregister(this);
         if(executorService!=null){
@@ -1388,12 +1441,13 @@ public class PlayActivity extends BaseActivity {
             PlaybackTrace.event(playSessionId, "RELEASE", "reason=destroy");
             if (playbackWatchdog != null) playbackWatchdog.stop("destroy");
             PlaybackResourceGuard.leavePlayback(playSessionId, "destroy");
-            RemoteServer.removeM3u8Session(playSessionId);
+            RemoteServer.removeM3u8Session(playbackGeneration);
             mVideoView.release();
             mVideoView = null;
         }
         stopLoadWebView(true);
         stopParse();
+        RemoteServer.removeM3u8Session(playbackGeneration);
         if (FeatureFlags.isThunderEnabled()) {
             Thunder.stop(false); // 停止磁力下载
             Jianpian.finish();//停止p2p下载
@@ -1405,7 +1459,11 @@ public class PlayActivity extends BaseActivity {
     private JSONObject mVodPlayerCfg;
     private String sourceKey;
     private SourceBean sourceBean;
-    private String playSessionId;
+    private static final String PLAYBACK_OWNER = "activity";
+    private volatile String playSessionId;
+    private String pendingTraceSessionId;
+    private volatile PlaybackGeneration playbackGeneration;
+    private volatile String playbackOrigin = "unknown";
     private PlaybackWatchdog playbackWatchdog;
     private HashMap<String, String> lastPlaybackHeaders;
     /** 最近一次传入 playUrl 的原始地址（远端），供卡死恢复时重新拉取+净化 */
@@ -1501,11 +1559,21 @@ public class PlayActivity extends BaseActivity {
         loadFoundVideoUrlsHeader = new HashMap<String, HashMap<String, String>>();
     }
 
+    private boolean isPlaybackActive(String expectedSessionId) {
+        return expectedSessionId != null && expectedSessionId.equals(playSessionId)
+                && RemoteServer.playbackGeneration(PLAYBACK_OWNER, expectedSessionId) != null;
+    }
+
     public void play(boolean reset) {
         VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.getplayIndex());
-        RemoteServer.removeM3u8Session(playSessionId);
-        playSessionId = PlaybackTrace.begin(sourceKey, mVodInfo.playFlag, vs.url);
-        PlaybackResourceGuard.enterPlayback(playSessionId);
+        String previousPlaySessionId = playSessionId;
+        stopParse();
+        RemoteServer.removeM3u8Session(playbackGeneration);
+        String requestedTraceSessionId = pendingTraceSessionId;
+        pendingTraceSessionId = null;
+        playSessionId = PlaybackTrace.begin(requestedTraceSessionId, sourceKey, mVodInfo.playFlag, vs.url);
+        playbackGeneration = RemoteServer.activatePlayback(PLAYBACK_OWNER, playSessionId);
+        PlaybackResourceGuard.switchPlayback(previousPlaySessionId, playSessionId);
         if (playbackWatchdog != null) playbackWatchdog.stop("new-play");
         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH, mVodInfo.getplayIndex()));
         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH_NOTIFY, mVodInfo.name + "&&" + vs.name));
@@ -1515,7 +1583,6 @@ public class PlayActivity extends BaseActivity {
         RemoteServer.vodName = mVodInfo.name;
         RemoteServer.artist = vs.name;
 
-        stopParse();
         initParseLoadFound();
         if (mVideoView != null) {
             PlaybackTrace.event(playSessionId, "RELEASE", "reason=replay");
@@ -1557,9 +1624,11 @@ public class PlayActivity extends BaseActivity {
             }
             return;
         }
+        final String thunderSessionId = playSessionId;
         if (FeatureFlags.isThunderEnabled() && Thunder.play(vs.url, new Thunder.ThunderCallback() {
             @Override
             public void status(int code, String info) {
+                if (!isPlaybackActive(thunderSessionId)) return;
                 if (code < 0) {
                     setTip(info, false, true);
                 } else {
@@ -1573,14 +1642,14 @@ public class PlayActivity extends BaseActivity {
 
             @Override
             public void play(String url) {
-                playUrl(url, null);
+                playUrl(thunderSessionId, url, null);
             }
         })) {
             mController.showParse(false);
             return;
         }
         PlaybackTrace.event(playSessionId, "SOURCE_PLAY_START", "url=" + PlaybackTrace.type(vs.url));
-        sourceViewModel.getPlay(sourceKey, mVodInfo.playFlag, progressKey, vs.url, subtitleCacheKey);
+        sourceViewModel.getPlay(sourceKey, mVodInfo.playFlag, progressKey, vs.url, subtitleCacheKey, playSessionId);
     }
 
     private String playSubtitle;
@@ -1588,6 +1657,7 @@ public class PlayActivity extends BaseActivity {
     private String progressKey;
     private String parseFlag;
     private String webUrl;
+    private volatile String parserRequestId;
     private String webUserAgent;
     private Map<String, String> webHeaderMap;
 
@@ -1651,9 +1721,14 @@ public class PlayActivity extends BaseActivity {
     }
 
     void stopParse() {
+        sourceViewModel.cancelPlay();
         mHandler.removeMessages(100);
         stopLoadWebView(false);
-        OkGo.getInstance().cancelTag("json_jx");
+        OkGo.getInstance().cancelTag("json_jx:" + playSessionId);
+        OkGo.getInstance().cancelTag("m3u8-1:" + playSessionId);
+        OkGo.getInstance().cancelTag("m3u8-2:" + playSessionId);
+        SuperParse.stopJsonJx(parserRequestId);
+        parserRequestId = null;
         if (parseThreadPool != null) {
             try {
                 parseThreadPool.shutdownNow();
@@ -1676,6 +1751,8 @@ public class PlayActivity extends BaseActivity {
 
     private void doParse(ParseBean pb) {
         stopParse();
+        final String parseSessionId = playSessionId;
+        final String parseSourceUrl = webUrl;
         initParseLoadFound();
         if (pb.getType() == 4) {
             parseMix(pb,true);
@@ -1724,7 +1801,7 @@ public class PlayActivity extends BaseActivity {
                 e.printStackTrace();
             }
             OkGo.<String>get(pb.getUrl() + encodeUrl(webUrl))
-                    .tag("json_jx")
+                    .tag("json_jx:" + parseSessionId)
                     .headers(reqHeaders)
                     .execute(new AbsCallback<String>() {
                         @Override
@@ -1738,9 +1815,10 @@ public class PlayActivity extends BaseActivity {
 
                         @Override
                         public void onSuccess(Response<String> response) {
+                            if (!isPlaybackActive(parseSessionId)) return;
                             String json = response.body();
                             try {
-                                JSONObject rs = jsonParse(webUrl, json);
+                                JSONObject rs = jsonParse(parseSourceUrl, json);
                                 HashMap<String, String> headers = null;
                                 if (rs.has("header")) {
                                     try {
@@ -1757,7 +1835,7 @@ public class PlayActivity extends BaseActivity {
 
                                     }
                                 }
-                                playUrl(rs.getString("url"), headers);
+                                playUrl(parseSessionId, rs.getString("url"), headers);
                             } catch (Throwable e) {
                                 e.printStackTrace();
                                 errorWithRetry("解析错误", false);
@@ -1768,7 +1846,7 @@ public class PlayActivity extends BaseActivity {
                         @Override
                         public void onError(Response<String> response) {
                             super.onError(response);
-                            errorWithRetry("解析错误", false);
+                            if (isPlaybackActive(parseSessionId)) errorWithRetry("解析错误", false);
 //                            setTip("解析错误", false, true);
                         }
                     });
@@ -1784,7 +1862,9 @@ public class PlayActivity extends BaseActivity {
             parseThreadPool.execute(new Runnable() {
                 @Override
                 public void run() {
-                    JSONObject rs = ApiConfig.get().jsonExt(pb.getUrl(), jxs, webUrl);
+                    if (!isPlaybackActive(parseSessionId)) return;
+                    JSONObject rs = ApiConfig.get().jsonExt(pb.getUrl(), jxs, parseSourceUrl);
+                    if (!isPlaybackActive(parseSessionId)) return;
                     if (rs == null || !rs.has("url") || rs.optString("url").isEmpty()) {
 //                        errorWithRetry("解析错误", false);//没有url重试也没有重新获取
                         setTip("解析错误", false, true);
@@ -1801,24 +1881,26 @@ public class PlayActivity extends BaseActivity {
                                     }
                                     headers.put(key, hds.getString(key));
                                 }
-                            } catch (Throwable th) {
-
+                            } catch (Throwable error) {
+                                PlaybackTrace.error(parseSessionId, "PARSER_HEADERS", error);
                             }
                         }
                         if (rs.has("jxFrom")) {
                             runOnUiThread(new Runnable() {
                                 @Override
                                 public void run() {
-                                    Toast.makeText(mContext, "解析来自:" + rs.optString("jxFrom"), Toast.LENGTH_SHORT).show();
+                                    if (isPlaybackActive(parseSessionId)) {
+                                        Toast.makeText(mContext, "解析来自:" + rs.optString("jxFrom"), Toast.LENGTH_SHORT).show();
+                                    }
                                 }
                             });
                         }
                         boolean parseWV = rs.optInt("parse", 0) == 1;
                         if (parseWV) {
                             String wvUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
-                            loadUrl(wvUrl);
+                            loadUrl(parseSessionId, wvUrl);
                         } else {
-                            playUrl(rs.optString("url", ""), headers);
+                            playUrl(parseSessionId, rs.optString("url", ""), headers);
                         }
                     }
                 }
@@ -1828,88 +1910,90 @@ public class PlayActivity extends BaseActivity {
         }
     }
     private void parseMix(ParseBean pb,boolean isSuper){
+        final String parseSessionId = playSessionId;
+        final String sourceUrl = webUrl;
+        final String sourceFlag = parseFlag;
         setTip("正在解析播放地址", true, false);
-        parseThreadPool = AppExecutors.newParsePool("play-activity-mix");
+        final ExecutorService executor = AppExecutors.newParsePool("play-activity-mix");
+        parseThreadPool = executor;
         LinkedHashMap<String, HashMap<String, String>> jxs = new LinkedHashMap<>();
         String extendName = "";
         for (ParseBean p : ApiConfig.get().getParseBeanList()) {
             HashMap<String, String> data = new HashMap<String, String>();
             data.put("url", p.getUrl());
-            if (p.getUrl().equals(pb.getUrl())) {
-                extendName = p.getName();
-            }
+            if (p.getUrl().equals(pb.getUrl())) extendName = p.getName();
             data.put("type", p.getType() + "");
             data.put("ext", p.getExt());
             jxs.put(p.getName(), data);
         }
-        String finalExtendName = extendName;
-        parseThreadPool.execute(new Runnable() {
-            @Override
-            public void run() {
-                if(isSuper){
-                    JSONObject rs = SuperParse.parse(jxs,parseFlag+"123",webUrl);
+        final String finalExtendName = extendName;
+        executor.execute(new Runnable() {
+            @Override public void run() {
+                if (!isPlaybackActive(parseSessionId)) return;
+                if (isSuper) {
+                    JSONObject rs = SuperParse.parse(jxs, sourceFlag + "123", sourceUrl);
+                    final String superRequestId = rs.optString(SuperParse.REQUEST_ID_KEY, null);
+                    if (!isPlaybackActive(parseSessionId)) {
+                        SuperParse.stopJsonJx(superRequestId);
+                        return;
+                    }
+                    parserRequestId = superRequestId;
                     if (!rs.has("url") || rs.optString("url").isEmpty()) {
                         setTip("解析错误", false, true);
-                    } else {
-                        if (rs.has("parse") && rs.optInt("parse", 0) == 1) {
-                            if (rs.has("ua")) {
-                                webUserAgent = rs.optString("ua").trim();
+                    } else if (rs.optInt("parse", 0) == 1) {
+                        if (rs.has("ua")) webUserAgent = rs.optString("ua").trim();
+                        setTip("超级解析中", true, false);
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                if (!isPlaybackActive(parseSessionId)) return;
+                                String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
+                                stopLoadWebView(parseSessionId, false);
+                                mHandler.removeMessages(100);
+                                mHandler.sendEmptyMessageDelayed(100, 20 * 1000);
+                                loadWebView(parseSessionId, mixParseUrl);
                             }
-                            setTip("超级解析中", true, false);
-                            runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
-                                    stopParse();
-                                    mHandler.removeMessages(100);
-                                    mHandler.sendEmptyMessageDelayed(100, 20 * 1000);
-                                    loadWebView(mixParseUrl);
-                                }
-                            });
-                            parseThreadPool.execute(new Runnable() {
-                                @Override
-                                public void run() {
-                                    JSONObject res = SuperParse.doJsonJx(webUrl);
-                                    rsJsonJx(res, true);
-                                }
-                            });
-                        } else {
-                            rsJsonJx(rs,false);
-                        }
+                        });
+                        executor.execute(new Runnable() {
+                            @Override public void run() {
+                                if (!isPlaybackActive(parseSessionId)) return;
+                                JSONObject res = SuperParse.doJsonJx(superRequestId, sourceUrl);
+                                rsJsonJx(parseSessionId, res, true);
+                            }
+                        });
+                    } else {
+                        rsJsonJx(parseSessionId, rs, false);
                     }
-                }else {
-                    JSONObject rs = ApiConfig.get().jsonExtMix(parseFlag + "111", pb.getUrl(), finalExtendName, jxs, webUrl);
+                } else {
+                    JSONObject rs = ApiConfig.get().jsonExtMix(sourceFlag + "111", pb.getUrl(), finalExtendName, jxs, sourceUrl);
+                    if (!isPlaybackActive(parseSessionId)) return;
                     if (rs == null || !rs.has("url") || rs.optString("url").isEmpty()) {
                         setTip("解析错误", false, true);
-                    } else {
-                        if (rs.has("parse") && rs.optInt("parse", 0) == 1) {
-                            if (rs.has("ua")) {
-                                webUserAgent = rs.optString("ua").trim();
+                    } else if (rs.optInt("parse", 0) == 1) {
+                        if (rs.has("ua")) webUserAgent = rs.optString("ua").trim();
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                if (!isPlaybackActive(parseSessionId)) return;
+                                String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
+                                stopParse();
+                                setTip("正在嗅探播放地址", true, false);
+                                mHandler.removeMessages(100);
+                                mHandler.sendEmptyMessageDelayed(100, 20 * 1000);
+                                loadWebView(parseSessionId, mixParseUrl);
                             }
-                            runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
-                                    stopParse();
-                                    setTip("正在嗅探播放地址", true, false);
-                                    mHandler.removeMessages(100);
-                                    mHandler.sendEmptyMessageDelayed(100, 20 * 1000);
-                                    loadWebView(mixParseUrl);
-                                }
-                            });
-                        } else {
-                           rsJsonJx(rs,false);
-                        }
+                        });
+                    } else {
+                        rsJsonJx(parseSessionId, rs, false);
                     }
                 }
             }
         });
     }
-    private void rsJsonJx(JSONObject rs,boolean isSuper)
-    {
-        if(isSuper){
-            if(rs==null || !rs.has("url"))return;
-            stopLoadWebView(false);
+
+    private void rsJsonJx(String expectedSessionId, JSONObject rs, boolean isSuper) {
+        if (!isPlaybackActive(expectedSessionId) || rs == null) return;
+        if (isSuper) {
+            if (!rs.has("url")) return;
+            stopLoadWebView(expectedSessionId, false);
         }
         HashMap<String, String> headers = null;
         if (rs.has("header")) {
@@ -1918,24 +2002,23 @@ public class PlayActivity extends BaseActivity {
                 Iterator<String> keys = hds.keys();
                 while (keys.hasNext()) {
                     String key = keys.next();
-                    if (headers == null) {
-                        headers = new HashMap<>();
-                    }
+                    if (headers == null) headers = new HashMap<>();
                     headers.put(key, hds.getString(key));
                 }
-            } catch (Throwable th) {
-
+            } catch (Throwable error) {
+                PlaybackTrace.error(expectedSessionId, "PARSER_HEADERS", error);
             }
         }
         if (rs.has("jxFrom")) {
             runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    Toast.makeText(mContext, "解析来自:" + rs.optString("jxFrom"), Toast.LENGTH_SHORT).show();
+                @Override public void run() {
+                    if (isPlaybackActive(expectedSessionId)) {
+                        Toast.makeText(mContext, "解析来自:" + rs.optString("jxFrom"), Toast.LENGTH_SHORT).show();
+                    }
                 }
             });
         }
-        playUrl(rs.optString("url", ""), headers);
+        playUrl(expectedSessionId, rs.optString("url", ""), headers);
     }
 
     // webview
@@ -1949,36 +2032,44 @@ public class PlayActivity extends BaseActivity {
     private final AtomicInteger loadFoundCount = new AtomicInteger(0);
 
     void loadWebView(String url) {
+        loadWebView(playSessionId, url);
+    }
+
+    void loadWebView(String expectedSessionId, String url) {
+        if (!isPlaybackActive(expectedSessionId)) return;
         if (mSysWebView == null && mXwalkWebView == null) {
             boolean useSystemWebView = Hawk.get(HawkConfig.PARSE_WEBVIEW, true);
             if (!useSystemWebView) {
                 XWalkUtils.tryUseXWalk(mContext, new XWalkUtils.XWalkState() {
                     @Override
                     public void success() {
+                        if (!isPlaybackActive(expectedSessionId)) return;
                         initWebView(!sourceBean.getClickSelector().isEmpty());
-                        loadUrl(url);
+                        loadUrl(expectedSessionId, url);
                     }
 
                     @Override
                     public void fail() {
+                        if (!isPlaybackActive(expectedSessionId)) return;
                         Toast.makeText(mContext, "XWalkView不兼容，已替换为系统自带WebView", Toast.LENGTH_SHORT).show();
                         initWebView(true);
-                        loadUrl(url);
+                        loadUrl(expectedSessionId, url);
                     }
 
                     @Override
                     public void ignore() {
+                        if (!isPlaybackActive(expectedSessionId)) return;
                         Toast.makeText(mContext, "XWalkView运行组件未下载，已替换为系统自带WebView", Toast.LENGTH_SHORT).show();
                         initWebView(true);
-                        loadUrl(url);
+                        loadUrl(expectedSessionId, url);
                     }
                 });
             } else {
                 initWebView(true);
-                loadUrl(url);
+                loadUrl(expectedSessionId, url);
             }
         } else {
-            loadUrl(url);
+            loadUrl(expectedSessionId, url);
         }
     }
 
@@ -1993,14 +2084,21 @@ public class PlayActivity extends BaseActivity {
     }
 
     void loadUrl(String url) {
+        loadUrl(playSessionId, url);
+    }
+
+    void loadUrl(String expectedSessionId, String url) {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (!isPlaybackActive(expectedSessionId)) return;
                 if (mXwalkWebView != null) {
                     mXwalkWebView.stopLoading();
                     if (webUserAgent != null) {
                         mXwalkWebView.getSettings().setUserAgentString(webUserAgent);
                     }
+                    mX5WebClient = new XWalkWebClient(mXwalkWebView, expectedSessionId);
+                    mXwalkWebView.setResourceClient(mX5WebClient);
                     //mXwalkWebView.clearCache(true);
                     if (webHeaderMap != null) {
                         mXwalkWebView.loadUrl(url, webHeaderMap);
@@ -2013,6 +2111,8 @@ public class PlayActivity extends BaseActivity {
                     if (webUserAgent != null) {
                         mSysWebView.getSettings().setUserAgentString(webUserAgent);
                     }
+                    mSysWebClient = new SysWebClient(expectedSessionId);
+                    mSysWebView.setWebViewClient(mSysWebClient);
                     //mSysWebView.clearCache(true);
                     if (webHeaderMap != null) {
                         mSysWebView.loadUrl(url, webHeaderMap);
@@ -2025,10 +2125,14 @@ public class PlayActivity extends BaseActivity {
     }
 
     void stopLoadWebView(boolean destroy) {
+        stopLoadWebView(playSessionId, destroy);
+    }
+
+    void stopLoadWebView(String expectedSessionId, boolean destroy) {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-
+                if (!TextUtils.equals(expectedSessionId, playSessionId)) return;
                 if (mXwalkWebView != null) {
                     mXwalkWebView.stopLoading();
                     mXwalkWebView.loadUrl("about:blank");
@@ -2172,12 +2276,17 @@ public class PlayActivity extends BaseActivity {
                 return true;
             }
         });
-        mSysWebClient = new SysWebClient();
+        mSysWebClient = new SysWebClient(playSessionId);
         webView.setWebViewClient(mSysWebClient);
         webView.setBackgroundColor(Color.BLACK);
     }
 
     private class SysWebClient extends WebViewClient {
+        private final String sessionId;
+
+        SysWebClient(String sessionId) {
+            this.sessionId = sessionId;
+        }
 
         @Override
         public void onReceivedSslError(WebView webView, SslErrorHandler sslErrorHandler, SslError sslError) {
@@ -2201,6 +2310,7 @@ public class PlayActivity extends BaseActivity {
 
         @Override
         public void onPageFinished(WebView view, String url) {
+            if (!isPlaybackActive(sessionId) || view != mSysWebView) return;
             super.onPageFinished(view,url);
             LOG.i("echo-onPageFinished url:" + url);
             if(!url.equals("about:blank")){
@@ -2210,6 +2320,7 @@ public class PlayActivity extends BaseActivity {
         }
 
         WebResourceResponse checkIsVideo(String url, HashMap<String, String> headers) {
+            if (!isPlaybackActive(sessionId)) return null;
             if (url.endsWith("/favicon.ico")) {
                 if (url.startsWith("http://127.0.0.1")) {
                     return new WebResourceResponse("image/x-icon", "UTF-8", null);
@@ -2243,9 +2354,9 @@ public class PlayActivity extends BaseActivity {
                         String cookie = CookieManager.getInstance().getCookie(url);
                         if (!TextUtils.isEmpty(cookie))
                             headers.put("Cookie", " " + cookie);//携带cookie
-                        playUrl(url, headers);
-                        SuperParse.stopJsonJx();
-                        stopLoadWebView(false);
+                        playUrl(sessionId, url, headers);
+                        SuperParse.stopJsonJx(parserRequestId);
+                        stopLoadWebView(sessionId, false);
                     }
                 }
             }
@@ -2348,13 +2459,16 @@ public class PlayActivity extends BaseActivity {
                 return true;
             }
         });
-        mX5WebClient = new XWalkWebClient(webView);
+        mX5WebClient = new XWalkWebClient(webView, playSessionId);
         webView.setResourceClient(mX5WebClient);
     }
 
     private class XWalkWebClient extends XWalkResourceClient {
-        public XWalkWebClient(XWalkView view) {
+        private final String sessionId;
+
+        public XWalkWebClient(XWalkView view, String sessionId) {
             super(view);
+            this.sessionId = sessionId;
         }
 
         @Override
@@ -2369,6 +2483,7 @@ public class PlayActivity extends BaseActivity {
 
         @Override
         public void onLoadFinished(XWalkView view, String url) {
+            if (!isPlaybackActive(sessionId) || view != mXwalkWebView) return;
             super.onLoadFinished(view, url);
             LOG.i("echo-onPageFinished url:" + url);
             if(!url.equals("about:blank")){
@@ -2383,6 +2498,7 @@ public class PlayActivity extends BaseActivity {
 
         @Override
         public XWalkWebResourceResponse shouldInterceptLoadRequest(XWalkView view, XWalkWebResourceRequest request) {
+            if (!isPlaybackActive(sessionId) || view != mXwalkWebView) return null;
             String url = request.getUrl().toString();
             LOG.i("shouldInterceptLoadRequest url:" + url);
             // suppress favicon requests as we don't display them anywhere
@@ -2428,9 +2544,9 @@ public class PlayActivity extends BaseActivity {
                         String cookie = CookieManager.getInstance().getCookie(url);
                         if (!TextUtils.isEmpty(cookie))
                             webHeaders.put("Cookie", " " + cookie);//携带cookie
-                        playUrl(url, webHeaders);
-                        SuperParse.stopJsonJx();
-                        stopLoadWebView(false);
+                        playUrl(sessionId, url, webHeaders);
+                        SuperParse.stopJsonJx(parserRequestId);
+                        stopLoadWebView(sessionId, false);
                     }
                 }
             }

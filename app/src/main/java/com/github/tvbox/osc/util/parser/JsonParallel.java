@@ -1,19 +1,25 @@
 package com.github.tvbox.osc.util.parser;
+
 import android.util.Base64;
+
 import com.github.catvod.crawler.SpiderDebug;
+import com.github.tvbox.osc.core.parser.ParserConfigSnapshot;
+import com.github.tvbox.osc.core.parser.ParserSession;
+import com.github.tvbox.osc.core.parser.ParserTerminal;
+import com.github.tvbox.osc.core.parser.ParserTransport;
 import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.OkGoHelper;
+
 import org.json.JSONObject;
+
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CompletionService;
-import java.util.concurrent.ExecutorCompletionService;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Call;
@@ -22,135 +28,121 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 
-/**
- * 并发解析，直到获得第一个结果
- */
-public class JsonParallel {
+/** Concurrent JSON parsing backed by an isolated, request-owned ParserSession. */
+public final class JsonParallel {
+    private static final long OVERALL_DEADLINE_MS = 15000L;
+    private static final OkHttpClient CLIENT = OkGoHelper.newSharedBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .build();
+    private static final ConcurrentHashMap<String, ParserSession<JSONObject>> SESSIONS = new ConcurrentHashMap<>();
+    private static final ParserTransport TRANSPORT = new ParserTransport() {
+        @Override public TransportCall newCall(Endpoint endpoint, String sourceUrl) {
+            okhttp3.Request request = new okhttp3.Request.Builder()
+                    .url(endpoint.url() + sourceUrl)
+                    .headers(Headers.of(endpoint.headers()))
+                    .tag("ParseTag:" + endpoint.name())
+                    .build();
+            Call call = CLIENT.newCall(request);
+            return new TransportCall() {
+                @Override public TransportResponse execute() throws IOException {
+                    Response response = call.execute();
+                    return new TransportResponse() {
+                        @Override public int statusCode() { return response.code(); }
+                        @Override public String readBodyUtf8() throws IOException {
+                            if (response.body() == null) throw new IOException("empty response body");
+                            return response.body().string();
+                        }
+                        @Override public void close() { response.close(); }
+                    };
+                }
+                @Override public void cancel() { call.cancel(); }
+            };
+        }
+    };
 
-    private static OkHttpClient client;
-    private static ExecutorService executorService;
-    private static final List<Future<JSONObject>> futures = new ArrayList<>();
-    public static JSONObject parse(LinkedHashMap<String, String> jx, String url) {
+    private JsonParallel() {
+    }
+
+    public static JSONObject parse(ParserConfigSnapshot.Selection selection, String url,
+                                   String requestId, ParserConfigSnapshot snapshot) {
+        if (selection == null || snapshot == null || requestId == null || url == null) return new JSONObject();
+        List<ParserTransport.Endpoint> endpoints = new ArrayList<>();
+        for (Map.Entry<String, String> entry : selection.jsonJx().entrySet()) {
+            HashMap<String, String> headers = getReqHeader(entry.getValue());
+            String realUrl = headers.remove("url");
+            if (realUrl == null || realUrl.length() == 0) continue;
+            endpoints.add(new ParserTransport.Endpoint(entry.getKey(), realUrl, headers));
+        }
+        ParserTransport.Request request = new ParserTransport.Request(requestId, url, OVERALL_DEADLINE_MS,
+                snapshot, endpoints);
+        ParserSession<JSONObject> session = new ParserSession<>(request, TRANSPORT,
+                (sourceUrl, body, endpointName) -> {
+                    JSONObject result = Utils.jsonParse(sourceUrl, body);
+                    if (result == null) return null;
+                    result.put("jxFrom", endpointName);
+                    return result;
+                }, endpointCount -> AppExecutors.newParsePool("json-parallel"), System::nanoTime, null);
+        ParserSession<JSONObject> previous = SESSIONS.put(requestId, session);
+        if (previous != null && previous != session) previous.close();
         try {
-            if (jx != null && jx.size() > 0) {
-                client = OkGoHelper.newSharedBuilder()
-                        .connectTimeout(12, TimeUnit.SECONDS)
-                        .readTimeout(12, TimeUnit.SECONDS)
-                        .writeTimeout(12, TimeUnit.SECONDS)
-                        .build();
-                // 解析请求会和播放抢资源，上限固定为 2。
-                executorService = AppExecutors.newParsePool("json-parallel");
-                CompletionService<JSONObject> completionService = new ExecutorCompletionService<>(executorService);
-                futures.clear();
-
-                // 遍历所有的解析配置
-                for (final String jxName : jx.keySet()) {
-                    final String parseUrl = jx.get(jxName);
-                    futures.add(completionService.submit(new Callable<JSONObject>() {
-                        @Override
-                        public JSONObject call() {
-                            try {
-                                // 获取请求头，并从中取出实际url
-                                HashMap<String, String> reqHeaders = JsonParallel.getReqHeader(parseUrl);
-                                String realUrl = reqHeaders.get("url");
-                                reqHeaders.remove("url");
-                                Headers headers = Headers.of(reqHeaders);
-                                Request request = new Request.Builder()
-                                        .url(realUrl + url)
-                                        .headers(headers)
-                                        .tag("ParseTag")
-                                        .build();
-
-                                Call call = client.newCall(request);
-                                Response response = call.execute();
-                                if (response.body() == null) {
-                                    response.close();
-                                    return null;
-                                }
-                                String json = response.body().string();
-                                response.close();
-
-                                JSONObject taskResult = Utils.jsonParse(url, json);
-                                taskResult.put("jxFrom", jxName);
-                                return taskResult;
-                            } catch (Throwable th) {
-                                // 输出日志
-                                return null;
-                            }
-                        }
-                    }));
-                }
-
-                JSONObject pTaskResult = null;
-                for (int i = 0; i < futures.size(); ++i) {
-                    Future<JSONObject> completed = completionService.take();
-                    try {
-                        pTaskResult = completed.get();
-                        if (pTaskResult != null) {
-                            client.dispatcher().cancelAll();
-                            for (Future<JSONObject> future : futures) {
-                                try {
-                                    future.cancel(true);
-                                } catch (Throwable t) {
-                                    SpiderDebug.log(t);
-                                }
-                            }
-                            futures.clear();
-                            break;
-                        }
-                    } catch (Throwable th) {
-                        SpiderDebug.log(th);
-                    }
-                }
-                executorService.shutdownNow();
-                if (pTaskResult != null)
-                    return pTaskResult;
+            ParserTerminal<JSONObject> terminal = session.execute();
+            if (terminal.status() == ParserTerminal.Status.SUCCEEDED && terminal.value() != null) {
+                return terminal.value();
             }
-        } catch (Throwable th) {
-            SpiderDebug.log(th);
+            if (!session.cleanupErrors().isEmpty()) {
+                SpiderDebug.log(new IOException("parser cleanup: " + session.cleanupErrors()));
+            }
+            return new JSONObject();
+        } finally {
+            session.close();
+            synchronized (SESSIONS) {
+                if (SESSIONS.get(requestId) == session) SESSIONS.remove(requestId);
+            }
         }
-        return new JSONObject();
     }
 
+    /** Cancel only the Calls/futures/executor owned by this parser request. */
+    public static void cancelTasks(String requestId) {
+        if (requestId == null) return;
+        ParserSession<JSONObject> session = SESSIONS.remove(requestId);
+        if (session != null) session.close();
+    }
+
+    /** Application teardown may close every registered request, but never a shared dispatcher. */
     public static void cancelTasks() {
-        if (client != null) {
-            client.dispatcher().cancelAll();
-        }
-        if (futures != null) {
-            for (Future<JSONObject> future : futures) {
-                try {
-                    future.cancel(true);
-                } catch (Throwable t) {
-                }
-            }
-            futures.clear();
-        }
-        if (executorService != null) {
-            executorService.shutdownNow();
-        }
+        List<Map.Entry<String, ParserSession<JSONObject>>> snapshot = new ArrayList<>(SESSIONS.entrySet());
+        SESSIONS.clear();
+        for (Map.Entry<String, ParserSession<JSONObject>> entry : snapshot) entry.getValue().close();
     }
+
     public static HashMap<String, String> getReqHeader(String url) {
         HashMap<String, String> reqHeaders = new HashMap<>();
         reqHeaders.put("url", url);
-        if (url.contains("cat_ext")) {
+        if (url != null && url.contains("cat_ext")) {
             try {
                 int start = url.indexOf("cat_ext=");
                 int end = url.indexOf("&", start);
+                if (end <= start) throw new IllegalArgumentException("cat_ext terminator missing");
                 String ext = url.substring(start + 8, end);
-                ext = new String(Base64.decode(ext, Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP));
+                ext = new String(Base64.decode(ext, Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP), "UTF-8");
                 String newUrl = url.substring(0, start) + url.substring(end + 1);
                 JSONObject jsonObject = new JSONObject(ext);
                 if (jsonObject.has("header")) {
                     JSONObject headerJson = jsonObject.optJSONObject("header");
-                    Iterator<String> keys = headerJson.keys();
-                    while (keys.hasNext()) {
-                        String key = keys.next();
-                        reqHeaders.put(key, headerJson.optString(key, ""));
+                    if (headerJson != null) {
+                        Iterator<String> keys = headerJson.keys();
+                        while (keys.hasNext()) {
+                            String key = keys.next();
+                            reqHeaders.put(key, headerJson.optString(key, ""));
+                        }
                     }
                 }
                 reqHeaders.put("url", newUrl);
-            } catch (Throwable th) {
-
+            } catch (Throwable error) {
+                // Invalid optional cat_ext falls back to the original endpoint and remains diagnosable.
+                SpiderDebug.log(error);
             }
         }
         return reqHeaders;

@@ -21,10 +21,12 @@ public final class PlaybackWatchdog {
     private final Callback callback;
 
     private String sessionId;
+    private String playerOrigin = "unknown";
     private boolean active;
     private boolean paused;
     private boolean recovered;
     private boolean firstFrameSeen;
+    private boolean audioPlaybackStarted;
     private long lastPosition;
     private long lastProgressAt;
     private long bufferingStartedAt;
@@ -50,22 +52,24 @@ public final class PlaybackWatchdog {
         this.callback = callback;
     }
 
-    public void start(String sessionId, String url) {
+    public void start(String sessionId, String url, String playerOrigin) {
         boolean sameSession = sessionId != null && sessionId.equals(this.sessionId);
         stop("restart");
         this.sessionId = sessionId;
+        this.playerOrigin = playerOrigin == null ? "unknown" : playerOrigin;
         active = true;
         paused = false;
         if (!sameSession) {
             recovered = false;
         }
         firstFrameSeen = false;
+        audioPlaybackStarted = false;
         bufferingStartedAt = -1L;
         bufferingPosition = 0L;
         lastPosition = readPosition();
         lastProgressAt = SystemClock.elapsedRealtime();
 
-        PlaybackTrace.event(sessionId, "WATCHDOG_START", "url=" + PlaybackTrace.type(url));
+        PlaybackTrace.event(sessionId, "WATCHDOG_START", "origin=" + this.playerOrigin + " url=" + PlaybackTrace.type(url));
         handler.postDelayed(firstFrameCheck, FIRST_FRAME_TIMEOUT_MS);
         handler.postDelayed(stallCheck, CHECK_INTERVAL_MS);
     }
@@ -93,7 +97,7 @@ public final class PlaybackWatchdog {
         paused = false;
         lastProgressAt = SystemClock.elapsedRealtime();
         lastPosition = readPosition();
-        if (!firstFrameSeen) {
+        if (!firstFrameSeen && !audioPlaybackStarted) {
             handler.postDelayed(firstFrameCheck, FIRST_FRAME_TIMEOUT_MS);
         }
         handler.postDelayed(stallCheck, CHECK_INTERVAL_MS);
@@ -107,7 +111,7 @@ public final class PlaybackWatchdog {
         }
         if (playState == VideoView.STATE_PLAYING) {
             endBufferingWindow("playing");
-            markFirstFrame();
+            PlaybackTrace.event(sessionId, "WATCHDOG_LIVENESS", "state=playing");
             touchProgress();
             return;
         }
@@ -124,14 +128,15 @@ public final class PlaybackWatchdog {
     }
 
     private void checkFirstFrame() {
-        if (!active || paused || firstFrameSeen) return;
+        if (!active || paused || firstFrameSeen || audioPlaybackStarted) return;
         MyVideoView player = playerProvider.get();
         if (player == null) return;
 
         int state = player.getCurrentPlayState();
         if (state == VideoView.STATE_PLAYING || player.getCurrentPosition() > 0) {
-            markFirstFrame();
-            return;
+            // Position/play state proves liveness only; only native rendering-info can complete first frame.
+            PlaybackTrace.event(sessionId, "WATCHDOG_LIVENESS", "state=" + state + " position=" + player.getCurrentPosition());
+            touchProgress();
         }
         if (state == VideoView.STATE_ERROR
                 || state == VideoView.STATE_IDLE
@@ -156,7 +161,7 @@ public final class PlaybackWatchdog {
 
         boolean waitingForData = state == VideoView.STATE_BUFFERING || player.getTcpSpeed() > 0;
         long stalledFor = SystemClock.elapsedRealtime() - lastProgressAt;
-        if (firstFrameSeen && waitingForData && stalledFor >= STALL_TIMEOUT_MS) {
+        if ((firstFrameSeen || audioPlaybackStarted) && waitingForData && stalledFor >= STALL_TIMEOUT_MS) {
             recover("position-stalled", state, player.getTcpSpeed());
             return;
         }
@@ -186,23 +191,37 @@ public final class PlaybackWatchdog {
         if (bufferingStartedAt >= 0L) return;
         bufferingStartedAt = SystemClock.elapsedRealtime();
         bufferingPosition = readPosition();
-        PlaybackTrace.event(sessionId, "PLAYER_BUFFERING_START", "position=" + bufferingPosition);
+        PlaybackTrace.event(sessionId, "PLAYER_BUFFERING_START", "origin=" + playerOrigin + " position=" + bufferingPosition);
     }
 
     private void endBufferingWindow(String outcome) {
         if (bufferingStartedAt < 0L) return;
         long duration = Math.max(0L, SystemClock.elapsedRealtime() - bufferingStartedAt);
-        PlaybackTrace.event(sessionId, "PLAYER_BUFFERING_END", "outcome=" + outcome
+        PlaybackTrace.event(sessionId, "PLAYER_BUFFERING_END", "origin=" + playerOrigin + " outcome=" + outcome
                 + " durationMs=" + duration + " fromPosition=" + bufferingPosition
                 + " position=" + readPosition());
         bufferingStartedAt = -1L;
+    }
+
+    /** Pure-audio start is liveness/resource restoration only, never rendered-first-frame. */
+    public void onAudioPlaybackStarted() {
+        if (!active || firstFrameSeen || audioPlaybackStarted) return;
+        audioPlaybackStarted = true;
+        handler.removeCallbacks(firstFrameCheck);
+        PlaybackTrace.event(sessionId, "WATCHDOG_LIVENESS", "state=audio-started");
+        PlaybackResourceGuard.onAudioPlaybackStarted(sessionId);
+    }
+
+    public void onRenderedFirstFrame() {
+        if (!active) return;
+        markFirstFrame();
     }
 
     private void markFirstFrame() {
         if (firstFrameSeen) return;
         firstFrameSeen = true;
         handler.removeCallbacks(firstFrameCheck);
-        PlaybackTrace.event(sessionId, "PLAYER_FIRST_FRAME");
+        PlaybackTrace.event(sessionId, "PLAYER_FIRST_FRAME", "origin=" + playerOrigin + " signal=rendered-first-frame");
         PlaybackResourceGuard.onFirstFrame(sessionId);
         EventBus.getDefault().post(new PlaybackFirstFrameEvent(sessionId));
     }

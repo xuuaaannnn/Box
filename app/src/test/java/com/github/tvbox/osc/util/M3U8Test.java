@@ -1,7 +1,9 @@
 package com.github.tvbox.osc.util;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -13,6 +15,7 @@ import java.io.InputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -530,7 +533,8 @@ public class M3U8Test {
 
     @Test
     public void seededPropertySweepPreservesStructureAndKeySemantics() {
-        Random random = new Random(0xC0FFEEL);
+        final long seed = 0xC0FFEEL;
+        Random random = new Random(seed);
         for (int iteration = 0; iteration < 300; iteration++) {
             int mainCount = 5 + random.nextInt(26);
             int adCount = 1 + random.nextInt(Math.max(1, mainCount / 4));
@@ -551,22 +555,29 @@ public class M3U8Test {
             M3U8.PurifyOutcome outcome = M3U8.purifyDetailed("http://cdn.a.com/v/", content);
             double majority = mainCount * 1.0d / (mainCount + adCount);
             if (majority < 0.8d) {
-                assertNull("iteration " + iteration + " must pass through below majority", outcome.content);
+                assertNull("seed=" + seed + " iteration " + iteration + " must pass through below majority", outcome.content);
                 continue;
             }
-            assertTrue("iteration " + iteration + " mode=" + outcome.mode + " error=" + outcome.error
+            assertTrue("seed=" + seed + " iteration " + iteration + " mode=" + outcome.mode + " error=" + outcome.error
                             + " main=" + mainCount + " ads=" + adCount + " at=" + insertAt
                             + " foreign=" + foreignHost + " mainKey=" + mainKey + " adKey=" + adKey
                             + "\nSOURCE:\n" + content,
                     outcome.content != null);
-            assertEquals("iteration " + iteration, adCount, outcome.adCount);
-            assertEquals("iteration " + iteration, mainCount, countSegments(outcome.content));
-            assertFalse("iteration " + iteration + " ad survived", outcome.content.contains("ad.b.com")
+            assertEquals("seed=" + seed + " iteration " + iteration, adCount, outcome.adCount);
+            assertEquals("seed=" + seed + " iteration " + iteration, mainCount, countSegments(outcome.content));
+            assertFalse("seed=" + seed + " iteration " + iteration + " ad survived", outcome.content.contains("ad.b.com")
                     || outcome.content.contains("/w/ad"));
-            assertFalse("iteration " + iteration + " ad KEY survived", outcome.content.contains("ad.key"));
-            if (mainKey) assertTrue("iteration " + iteration + " main KEY lost",
+            assertFalse("seed=" + seed + " iteration " + iteration + " ad KEY survived", outcome.content.contains("ad.key"));
+            if (mainKey) assertTrue("seed=" + seed + " iteration " + iteration + " main KEY lost",
                     outcome.content.contains("main.key"));
-            assertStructurallyValid(outcome.content);
+            try {
+                assertStructurallyValid(outcome.content);
+            } catch (AssertionError failure) {
+                AssertionError traced = new AssertionError("seed=" + seed + " iteration=" + iteration
+                        + "\nSOURCE:\n" + content + "\n" + failure.getMessage());
+                traced.setStackTrace(failure.getStackTrace());
+                throw traced;
+            }
         }
     }
 
@@ -665,6 +676,399 @@ public class M3U8Test {
             String afterNanoHttpdDecode = URLDecoder.decode(encoded, "UTF-8");
             assertEquals(original, afterNanoHttpdDecode);
         }
+    }
+
+    @Test
+    public void opaqueSegmentMapperKeepsSecretsInServerSideTargetMap() {
+        String original = "#EXTM3U\r\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://upstream/key?secret=key\"\r\n"
+                + "#EXT-X-MAP:URI=\"https://upstream/init.mp4?secret=map\"\r\n#EXTINF:5.5,\r\n"
+                + "https://upstream/seg.ts?token=ab%2Bcd&cookie=secret\r\n#EXT-X-ENDLIST\r\n";
+        java.util.LinkedHashMap<String, String> targets = new java.util.LinkedHashMap<>();
+        AtomicInteger ids = new AtomicInteger();
+        String transformed = M3U8.proxySegments(original, upstream -> {
+            String id = "segment" + ids.incrementAndGet();
+            targets.put(id, upstream);
+            return "/m3u8-proxy/opaque-session/" + id;
+        });
+        assertTrue(transformed.contains("\r\n"));
+        assertFalse(transformed.contains("secret"));
+        assertFalse(transformed.contains("ab%2Bcd"));
+        assertEquals(3, targets.size());
+        assertEquals("https://upstream/seg.ts?token=ab%2Bcd&cookie=secret", targets.get("segment3"));
+        assertTrue(transformed.contains("URI=\"/m3u8-proxy/opaque-session/segment1\""));
+    }
+
+    @Test
+    public void linearPrefixDomainAndFinalizerMatchFrozenLegacyOracle() throws Exception {
+        final long seed = 0x51A7L;
+        Random random = new Random(seed);
+        for (int iteration = 0; iteration < 200; iteration++) {
+            int mainCount = 20 + random.nextInt(11);
+            int firstAd = 1 + random.nextInt(2);
+            int secondAd = 1 + random.nextInt(2);
+            boolean domainMode = random.nextBoolean();
+            StringBuilder body = new StringBuilder();
+            for (int i = 0; i < mainCount; i++) {
+                if (i == mainCount / 3 || i == mainCount * 2 / 3) {
+                    int adIndex = i == mainCount / 3 ? 0 : 1;
+                    int count = adIndex == 0 ? firstAd : secondAd;
+                    body.append("#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"http://ad.b.com/init").append(adIndex).append(".mp4\"\n");
+                    for (int ad = 0; ad < count; ad++) {
+                        if (random.nextBoolean()) body.append("#EXT-X-BYTERANGE:100@0\n#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00Z\n");
+                        body.append("#EXTINF:3.0,\nhttp://ad.b.com/banner/ad").append(adIndex).append(String.format("%05d.ts\n", ad));
+                    }
+                    body.append("#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=NONE\n");
+                }
+                String prefix = domainMode ? "http://cdn.a.com/v" + (i % 2) + "/seg" : "http://cdn.a.com/v/seg";
+                body.append("#EXTINF:5.5,\n").append(prefix).append(String.format("%05d.ts\n", i));
+            }
+            String resolved = playlist(body.toString());
+            LegacyM3U8Oracle.Result legacy = LegacyM3U8Oracle.purify(resolved);
+            LegacyM3U8Oracle.Result current = newLinearPrefixOutcome(resolved);
+            assertEquals("seed=" + seed + " mode iteration=" + iteration, legacy == null ? "none" : legacy.mode,
+                    current == null ? "none" : current.mode);
+            assertEquals("seed=" + seed + " ads iteration=" + iteration, legacy == null ? 0 : legacy.adCount,
+                    current == null ? 0 : current.adCount);
+            if (legacy == null || legacy.content == null) {
+                assertEquals("seed=" + seed + " null outcome iteration=" + iteration,
+                        legacy == null ? null : legacy.content, current == null ? null : current.content);
+            } else {
+                assertTrue("seed=" + seed + " iteration=" + iteration,
+                        current != null && current.content != null);
+                assertArrayEquals("seed=" + seed + " bytes iteration=" + iteration,
+                        legacy.content.getBytes(StandardCharsets.UTF_8), current.content.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+
+        String tombstoned = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"main.key\"\n#EXTINF:5,\nmain.ts\n"
+                + "#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=AES-128,URI=\"ad.key\"\n#EXTINF:3,\n"
+                + "\u0001M3U8_REMOVED_SEGMENT\n#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=NONE\n"
+                + "#EXTINF:5,\nnext.ts\n#EXT-X-ENDLIST\n";
+        String legacy = LegacyM3U8Oracle.finalizeContent(tombstoned, "\r\n");
+        java.lang.reflect.Method finalize = M3U8.class.getDeclaredMethod("finalizePurified", String.class, String.class);
+        finalize.setAccessible(true);
+        String current = (String) finalize.invoke(null, tombstoned, "\r\n");
+        assertEquals(legacy, current);
+    }
+
+    @Test
+    public void finalizerMatchesLegacyWhenOrdinaryCommentsSeparateKeyTransitions() throws Exception {
+        String[] comments = {"# ordinary encoder comment", "#EXT-X-COMMENT:opaque-metadata"};
+        for (String comment : comments) {
+            String tombstoned = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"ad.key\"\n"
+                    + comment + "\n\u0001M3U8_REMOVED_SEGMENT\n"
+                    + "#EXT-X-KEY:METHOD=NONE\n#EXTINF:5,\nnext.ts\n#EXT-X-ENDLIST\n";
+            String legacy = LegacyM3U8Oracle.finalizeContent(tombstoned, "\n");
+            java.lang.reflect.Method finalize = M3U8.class.getDeclaredMethod(
+                    "finalizePurified", String.class, String.class);
+            finalize.setAccessible(true);
+            String current = (String) finalize.invoke(null, tombstoned, "\n");
+            assertEquals("comment transition=" + comment + "\nSOURCE:\n" + tombstoned, legacy, current);
+        }
+    }
+
+    @Test
+    public void publicPurifyMatchesLegacyWithCommentAndMapInsideRemovedKeyBlock() {
+        String base = "http://cdn.a.com/v/";
+        String content = playlist(
+                segs("http://cdn.a.com/v/seg", 1, 5, "5.5")
+                        + "#EXT-X-DISCONTINUITY\n"
+                        + "#EXT-X-KEY:METHOD=AES-128,URI=\"http://ad.b.com/b/ad.key\"\n"
+                        + "# ordinary encoder comment\n"
+                        + "#EXT-X-MAP:URI=\"http://ad.b.com/b/init.mp4\"\n"
+                        + segs("http://ad.b.com/b/ad", 1, 2, "3.0")
+                        + "#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=NONE\n"
+                        + segs("http://cdn.a.com/v/seg", 6, 10, "5.5"));
+        String resolved = M3U8.resolveAll(base, content);
+        LegacyM3U8Oracle.Result legacy = LegacyM3U8Oracle.purify(resolved);
+        assertNotNull("reachable legacy fixture must produce filtered content", legacy);
+        assertNotNull("reachable legacy fixture must remain structurally valid", legacy.content);
+        M3U8.PurifyOutcome current = M3U8.purifyDetailed(base, content);
+        assertEquals("legacy mode\nSOURCE:\n" + content, legacy.mode, current.mode);
+        assertEquals("legacy ad count\nSOURCE:\n" + content, legacy.adCount, current.adCount);
+        assertArrayEquals("public old/new bytes\nSOURCE:\n" + content,
+                legacy.content.getBytes(StandardCharsets.UTF_8),
+                current.content == null ? null : current.content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void exactTwoMiBAndPlusOneRetainSizeContract() {
+        String prefix = "#EXTM3U\n#EXT-X-ENDLIST\n";
+        StringBuilder exact = new StringBuilder(prefix);
+        exact.append('#');
+        while (exact.length() < M3U8.MAX_PURIFY_CHARS) exact.append('p');
+        assertEquals(M3U8.MAX_PURIFY_CHARS, exact.length());
+        String belowLimitSource = exact.substring(0, M3U8.MAX_PURIFY_CHARS - 1);
+        assertEquals(M3U8.MAX_PURIFY_CHARS - 1, belowLimitSource.length());
+        M3U8.PurifyOutcome below = M3U8.purifyDetailed("http://cdn.a.com/v/", belowLimitSource);
+        assertNull(below.content);
+        assertFalse("B-1 must not be rejected by the size gate", "skip-size".equals(below.mode));
+        M3U8.PurifyOutcome belowLimit = M3U8.purifyDetailed("http://cdn.a.com/v/",
+                exact.substring(0, M3U8.MAX_PURIFY_CHARS - 1));
+        assertNull(belowLimit.content);
+        assertFalse("skip-size".equals(belowLimit.mode));
+        M3U8.PurifyOutcome atLimit = M3U8.purifyDetailed("http://cdn.a.com/v/", exact.toString());
+        assertNull(atLimit.content);
+        assertFalse("skip-size".equals(atLimit.mode));
+        M3U8.PurifyOutcome overLimit = M3U8.purifyDetailed("http://cdn.a.com/v/", exact.toString() + "x");
+        assertNull(overLimit.content);
+        assertEquals("skip-size", overLimit.mode);
+    }
+
+    @Test
+    public void legacyDifferentialCorpusCoversNullCrlfMetadataMalformedAndSizeBoundary() {
+        VideoParseRuler.clearRule();
+        String base = "http://cdn.a.com/v/";
+        String rich = playlist(
+                "#EXT-X-KEY:METHOD=AES-128,URI=\"http://cdn.a.com/v/main.key\"\n"
+                        + "#EXT-X-MAP:URI=\"http://cdn.a.com/v/init.mp4\"\n"
+                        + segs("http://cdn.a.com/v/seg", 1, 10, "5.5")
+                        + "#EXT-X-DISCONTINUITY\n"
+                        + "#EXT-X-KEY:METHOD=AES-128,URI=\"http://ad.b.com/b/ad.key\"\n"
+                        + "#EXT-X-MAP:URI=\"http://ad.b.com/b/init.mp4\"\n"
+                        + "#EXT-X-BYTERANGE:100@0\n#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00Z\n"
+                        + "#EXTINF:3.0,\nhttp://ad.b.com/b/ad00001.ts\n"
+                        + "#EXTINF:3.0,\nhttp://ad.b.com/b/ad00002.ts\n"
+                        + "#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=NONE\n"
+                        + segs("http://cdn.a.com/v/seg", 11, 12, "5.5")).replace("\n", "\r\n");
+        LegacyM3U8Oracle.Result richLegacy = legacyPublicPurify(base, rich);
+        assertTrue("rich fixture must exercise a non-null filtered outcome", richLegacy.content != null);
+        assertEquals("prefix", richLegacy.mode);
+        assertLegacyMatchesCurrent(base, rich);
+
+        StringBuilder malformed = new StringBuilder("#EXTM3U\n");
+        for (int i = 1; i <= 10; i++) malformed.append(String.format("http://cdn.a.com/v/seg%05d.ts\n", i));
+        malformed.append("#EXT-X-DISCONTINUITY\n")
+                .append("http://ad.b.com/b/ad00001.ts\nhttp://ad.b.com/b/ad00002.ts\n")
+                .append("#EXT-X-DISCONTINUITY\n#EXT-X-ENDLIST\n");
+        assertEquals("invalid", legacyPublicPurify(base, malformed.toString()).mode);
+
+        String[] corpus = {null, "", "not a playlist", playlist(segs("http://cdn.a.com/v/seg", 1, 10, "5.5")),
+                malformed.toString(), rich.replace("\r\n", "\n")};
+        for (String sample : corpus) assertLegacyMatchesCurrent(base, sample);
+
+        String prefix = "#EXTM3U\n#EXT-X-ENDLIST\n";
+        StringBuilder exact = new StringBuilder(prefix);
+        exact.append('#');
+        while (exact.length() < M3U8.MAX_PURIFY_CHARS) exact.append('p');
+        assertEquals(M3U8.MAX_PURIFY_CHARS, exact.length());
+        assertLegacyMatchesCurrent(base, exact.toString());
+        assertLegacyMatchesCurrent(base, exact.toString() + "x");
+    }
+
+    @Test
+    public void validatorMetadataReadsStayLinearUnderDiscontinuityBurst() throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("#EXTM3U");
+        int discontinuities = 128;
+        for (int i = 0; i <= discontinuities; i++) {
+            lines.add("#EXTINF:5.0,");
+            lines.add(String.format("http://cdn.a.com/v/seg%05d.ts", i));
+            if (i < discontinuities) {
+                lines.add("#EXT-X-DISCONTINUITY");
+                for (int metadata = 0; metadata < 4; metadata++) lines.add("# metadata " + metadata);
+            }
+        }
+        lines.add("#EXT-X-ENDLIST");
+        CountingList counted = new CountingList(lines);
+        java.lang.reflect.Method validate = M3U8.class.getDeclaredMethod("isValidMediaPlaylist", List.class);
+        validate.setAccessible(true);
+        assertTrue((Boolean) validate.invoke(null, counted));
+        int n = counted.size();
+        assertTrue("validator did not read the corpus: reads=" + counted.reads, counted.reads >= 3 * n);
+        assertTrue("D x N rescan detected: reads=" + counted.reads + ", lines=" + n
+                        + ", discontinuities=" + discontinuities,
+                counted.reads <= 4 * n + 1);
+    }
+
+    @Test
+    public void productionValidatorHasNoPerDiscontinuityArrayCopyOrCandidateRescan() throws Exception {
+        java.io.File file = new java.io.File("src/main/java/com/github/tvbox/osc/util/M3U8.java");
+        if (!file.isFile()) file = new java.io.File("app", file.getPath());
+        String source = new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        assertFalse(source.contains("hasOpeningDiscontinuity"));
+        assertFalse(source.contains("hasSurvivingSegmentBefore(lines.toArray"));
+        assertFalse(source.contains("keyHasSurvivingSegment"));
+        assertTrue(source.contains("boolean[] opening"));
+        assertTrue(source.contains("int[] nextKeyOrEndlist"));
+    }
+
+    @Test
+    public void validatorUsesLinearMetadataScansRatherThanDiscontinuityTimesInputAccesses() throws Exception {
+        java.lang.reflect.Method validate = M3U8.class.getDeclaredMethod("isValidMediaPlaylist", List.class);
+        validate.setAccessible(true);
+        for (int discontinuities : new int[]{16, 64, 256}) {
+            List<String> lines = new ArrayList<>();
+            lines.add("#EXTM3U");
+            for (int i = 0; i <= discontinuities; i++) {
+                lines.add("#EXTINF:5.0,");
+                lines.add("segment" + i + ".ts");
+                if (i < discontinuities) lines.add("#EXT-X-DISCONTINUITY");
+            }
+            lines.add("#EXT-X-ENDLIST");
+            CountingList<String> counted = new CountingList<>(lines);
+            assertTrue("D=" + discontinuities, (Boolean) validate.invoke(null, counted));
+            int n = counted.size();
+            int accessBound = 6 * n + 8;
+            assertTrue("validator must be O(N), D=" + discontinuities + " N=" + n
+                            + " reads=" + counted.reads + " bound=" + accessBound,
+                    counted.reads <= accessBound);
+        }
+    }
+
+    @Test
+    public void resolveAndProxySinglePassMatchesTwoPassBytesAndTargets() {
+        String rich = "#EXTM3U\r\n#EXT-X-KEY:METHOD=AES-128,URI=\"keys/a.key?sig=a%2Bb\"\r\n"
+                + "#EXT-X-MAP:URI=\"init.mp4?sig=x+y\"\r\n#EXT-X-BYTERANGE:100@0\r\n"
+                + "#EXTINF:5.0,\r\nseg001.ts?token=one%2Btwo\r\n#EXT-X-ENDLIST\r\n";
+        String[] samples = {null, "", rich, rich.replace("\r\n", "\n"),
+                "#EXTM3U\n#EXTINF:bad\nrelative segment.ts\n#EXT-X-ENDLIST\n"};
+        String[] bases = {"http://cdn.example/v/", ""};
+        for (String base : bases) {
+            for (String sample : samples) {
+                List<String> oldTargets = new ArrayList<>();
+                List<String> newTargets = new ArrayList<>();
+                String oldValue = M3U8.proxySegments(M3U8.resolveAll(base, sample), upstream -> {
+                    oldTargets.add(upstream);
+                    return "http://127.0.0.1/opaque/" + oldTargets.size();
+                });
+                String newValue = M3U8.resolveAndProxySegments(base, sample, upstream -> {
+                    newTargets.add(upstream);
+                    return "http://127.0.0.1/opaque/" + newTargets.size();
+                });
+                assertEquals(oldValue, newValue);
+                assertEquals(oldTargets, newTargets);
+                if (newValue != null) {
+                    assertFalse(newValue.contains("Referer="));
+                    assertFalse(newValue.contains("Cookie="));
+                }
+            }
+        }
+    }
+
+    private static void assertLegacyMatchesCurrent(String base, String content) {
+        LegacyM3U8Oracle.Result legacy = legacyPublicPurify(base, content);
+        M3U8.PurifyOutcome current = M3U8.purifyDetailed(base, content);
+        assertEquals("mode", legacy.mode, current.mode);
+        assertEquals("adCount", legacy.adCount, current.adCount);
+        assertEquals("null-content contract", legacy.content == null, current.content == null);
+        if (legacy.content != null) {
+            assertArrayEquals("filtered UTF-8 bytes", legacy.content.getBytes(StandardCharsets.UTF_8),
+                    current.content.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static LegacyM3U8Oracle.Result legacyPublicPurify(String base, String content) {
+        if (content == null || content.length() == 0) return new LegacyM3U8Oracle.Result(null, "none", 0);
+        if (content.length() > M3U8.MAX_PURIFY_CHARS) return new LegacyM3U8Oracle.Result(null, "skip-size", 0);
+        if (!content.startsWith("#EXTM3U")) return new LegacyM3U8Oracle.Result(null, "none", 0);
+        boolean uniformCrlf = content.contains("\r\n")
+                && !content.replace("\r\n", "").contains("\n")
+                && content.replace("\r\n", "").indexOf('\r') < 0;
+        String normalized = content.replace("\r\n", "\n").replace('\r', '\n');
+        String resolved = M3U8.resolveAll(base, normalized);
+        LegacyM3U8Oracle.Result result = LegacyM3U8Oracle.purify(resolved, uniformCrlf ? "\r\n" : "\n");
+        return result == null ? new LegacyM3U8Oracle.Result(null, "none", 0) : result;
+    }
+
+    private static LegacyM3U8Oracle.Result newLinearPrefixOutcome(String resolved) throws Exception {
+        java.lang.reflect.Method remove = M3U8.class.getDeclaredMethod("removeMinorityUrl", String.class);
+        remove.setAccessible(true);
+        Object filter = remove.invoke(null, resolved);
+        if (filter == null) return null;
+        Class<?> type = filter.getClass();
+        java.lang.reflect.Field contentField = type.getDeclaredField("content");
+        java.lang.reflect.Field modeField = type.getDeclaredField("mode");
+        java.lang.reflect.Field countField = type.getDeclaredField("adCount");
+        contentField.setAccessible(true);
+        modeField.setAccessible(true);
+        countField.setAccessible(true);
+        String content = (String) contentField.get(filter);
+        String mode = (String) modeField.get(filter);
+        int count = countField.getInt(filter);
+        java.lang.reflect.Method finalize = M3U8.class.getDeclaredMethod("finalizePurified", String.class, String.class);
+        finalize.setAccessible(true);
+        String finalized = (String) finalize.invoke(null, content, "\n");
+        return new LegacyM3U8Oracle.Result(finalized, finalized == null ? "invalid" : mode, count);
+    }
+
+    @Test
+    public void keyAndMapPurificationMatchesLegacyWithoutLeakingAdKeyIntoMainContent() {
+        String content = playlist(
+                segs("http://cdn.a.com/v/seg", 1, 10, "5.5")
+                        + "#EXT-X-DISCONTINUITY\n"
+                        + "#EXT-X-KEY:METHOD=AES-128,URI=\"http://ad.b.com/b/ad.key\"\n"
+                        + "#EXT-X-MAP:URI=\"http://ad.b.com/b/init.mp4\"\n"
+                        + segs("http://ad.b.com/b/ad", 1, 2, "3.0")
+                        + "#EXT-X-DISCONTINUITY\n"
+                        + segs("http://cdn.a.com/v/seg", 11, 12, "5.5"));
+        LegacyM3U8Oracle.Result legacy = LegacyM3U8Oracle.purify(content);
+        assertTrue("legacy oracle must exercise a real purification", legacy != null && legacy.content != null);
+        assertEquals(2, legacy.adCount);
+        assertFalse(legacy.content.contains("ad.key"));
+        M3U8.PurifyOutcome current = M3U8.purifyDetailed("http://cdn.a.com/v/", content);
+        assertTrue(current.content != null);
+        assertEquals(legacy.adCount, current.adCount);
+        assertArrayEquals("KEY+MAP regression must remain byte-identical to pre-C05 behavior; currentRetainedAdKey="
+                        + current.content.contains("ad.key"),
+                legacy.content.getBytes(StandardCharsets.UTF_8),
+                current.content.getBytes(StandardCharsets.UTF_8));
+        assertFalse("an orphan ad KEY must not govern surviving main segments",
+                current.content.contains("ad.key"));
+    }
+
+    @Test
+    public void numericRulePoisonMatrixNeverCrashesOrInventsAMatch() {
+        String content = playlist(segs("http://cdn.a.com/v/seg", 1, 8, "5.5")
+                + "#EXT-X-DISCONTINUITY\n" + segs("http://cdn.a.com/v/seg", 98, 99, "3.03"));
+        for (String poison : new String[]{"NaN", "Infinity", "-Infinity", "-0", "0.5",
+                "9007199254740992", "9007199254740993", "not-a-number"}) {
+            ArrayList<String> rules = new ArrayList<>();
+            rules.add(poison);
+            VideoParseRuler.addHostRegex("cdn.a.com", rules);
+            M3U8.PurifyOutcome outcome = M3U8.purifyDetailed("http://cdn.a.com/v/", content);
+            assertNull("poison rule must pass through: " + poison + " error=" + outcome.error, outcome.content);
+            assertEquals("poison rule mode: " + poison, "none", outcome.mode);
+            assertEquals("poison rule count: " + poison, 0, outcome.adCount);
+        }
+    }
+
+    @Test
+    public void validatorUsesLinearMetadataReadsOnInstrumentedList() throws Exception {
+        List<String> values = new ArrayList<>();
+        values.add("#EXTM3U");
+        int segmentCount = 1000;
+        for (int i = 0; i < segmentCount; i++) {
+            values.add("#EXT-X-KEY:METHOD=NONE");
+            values.add("#EXTINF:5.0,");
+            values.add("https://cdn.example/segment" + i + ".ts");
+            if (i + 1 < segmentCount) values.add("#EXT-X-DISCONTINUITY");
+        }
+        values.add("#EXT-X-ENDLIST");
+        CountingList instrumented = new CountingList(values);
+        java.lang.reflect.Method validator = M3U8.class.getDeclaredMethod("isValidMediaPlaylist", List.class);
+        validator.setAccessible(true);
+        assertTrue((Boolean) validator.invoke(null, instrumented));
+        long linearAllowance = 5L * instrumented.size() + 8L;
+        assertTrue("D×N candidate rescan detected: getCalls=" + instrumented.getCalls
+                        + " lines=" + instrumented.size(),
+                instrumented.getCalls <= linearAllowance);
+    }
+
+    private static final class CountingList<T> extends java.util.AbstractList<T> {
+        private final List<T> delegate;
+        private int reads;
+        private long getCalls;
+
+        private CountingList(List<T> delegate) { this.delegate = delegate; }
+
+        @Override public T get(int index) {
+            reads++;
+            getCalls++;
+            return delegate.get(index);
+        }
+
+        @Override public int size() { return delegate.size(); }
     }
 
     // ---------- independent oracle / fixtures ----------

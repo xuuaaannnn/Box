@@ -19,6 +19,7 @@ import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.MovieSort;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.event.RefreshEvent;
+import com.github.tvbox.osc.core.source.FixUrlResolver;
 import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.DefaultConfig;
 import com.github.tvbox.osc.util.FeatureFlags;
@@ -53,11 +54,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -251,8 +254,7 @@ public class SourceViewModel extends ViewModel {
                         }
                     });
         } else if (type == 4) {
-            String extend=sourceBean.getExt();
-            extend=getFixUrl(extend);
+            resolveExtend(sourceBean.getExt(), extend -> {
             OkGo.<String>get(sourceBean.getApi())
                     .tag(sourceBean.getKey() + "_sort")
                     .params("filter", "true")
@@ -303,6 +305,7 @@ public class SourceViewModel extends ViewModel {
                             sortResult.postValue(null);
                         }
                     });
+            });
         } else {
             sortResult.postValue(null);
         }
@@ -560,8 +563,7 @@ public class SourceViewModel extends ViewModel {
                 }
             });
         } else if (type == 0 || type == 1|| type == 4) {
-            String extend=sourceBean.getExt();
-            extend=getFixUrl(extend);
+            resolveExtend(sourceBean.getExt(), extend -> {
             OkGo.<String>get(sourceBean.getApi())
                     .tag("detail")
                     .params("ac", type == 0 ? "videolist" : "detail")
@@ -596,6 +598,7 @@ public class SourceViewModel extends ViewModel {
                             json(detailResult, "", sourceBean.getKey());
                         }
                     });
+            });
         } else {
             detailResult.postValue(null);
         }
@@ -766,73 +769,252 @@ public class SourceViewModel extends ViewModel {
     }
 
     // playerContent
-    //开销会不会太大了 参考 FongMi 写法优化 获取播放地址代码
-    public ExecutorService threadPoolGetPlay = null;
+    public static final String PLAY_SESSION_KEY = "__playSessionId";
+    public static final String PLAY_ERROR_KEY = "__playError";
+    private final Object playRequestLock = new Object();
+    private ExecutorService threadPoolGetPlay;
+    private Future<JSONObject> playFuture;
+    private Future<?> playWorkerFuture;
+    private FixUrlResolver playFixUrlResolver;
+
+    /** minSdk-21-safe settable future; set/setException do not require running the placeholder task. */
+    private static final class SettableFuture<V> extends FutureTask<V> {
+        SettableFuture() {
+            super(new Callable<V>() {
+                @Override public V call() { return null; }
+            });
+        }
+        boolean complete(V value) {
+            if (isDone()) return false;
+            set(value);
+            return true;
+        }
+        boolean completeExceptionally(Throwable error) {
+            if (isDone()) return false;
+            setException(error);
+            return true;
+        }
+    }
+    private String playRequestTag;
 
     public void getPlay(String sourceKey, String playFlag, String progressKey, String url, String subtitleKey) {
-        if (threadPoolGetPlay != null) threadPoolGetPlay.shutdownNow();
-        OkGo.getInstance().cancelTag("play");
-        OkGo.getInstance().cancelTag("play_share");
-        OkGo.getInstance().cancelTag("json_jx");
-        OkGo.getInstance().cancelTag("m3u8-1");
-        OkGo.getInstance().cancelTag("m3u8-2");
-        threadPoolGetPlay = AppExecutors.newParsePool("play");
-        Callable<JSONObject> callable = () -> {
-            if (Thread.currentThread().isInterrupted()) return null;
-            SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
-            if (sourceBean == null) return null;
-            int type = sourceBean.getType();
-            JSONObject result = null;
-            if (type == 3) {
-                Spider sp = ApiConfig.get().getCSP(sourceBean);
-                String json = sp.playerContent(playFlag, url, ApiConfig.get().getVipParseFlags());
-                result = new JSONObject(json);
-            } else if (type == 0 || type == 1) {
-                result = new JSONObject();
-                String playUrl = sourceBean.getPlayerUrl().trim();
-                String resolvedUrl = resolveKnownShareUrl(url);
-                boolean parse = DefaultConfig.isVideoFormat(resolvedUrl) && playUrl.isEmpty();
-                result.put("parse", BooleanUtils.toInteger(!parse));
-                result.put("url", resolvedUrl);
-                result.put("playUrl", playUrl);
-                //直接就有
-            } else if (type == 4) {
-                String extend=sourceBean.getExt();
-                extend=getFixUrl(extend);
-                okhttp3.Response response = OkGo.<String>get(sourceBean.getApi()).params("play", url).params("flag", playFlag).params("extend", extend).tag("play").execute();
-                String json = response.body().string();
-                result = new JSONObject(json);
+        getPlay(sourceKey, playFlag, progressKey, url, subtitleKey, null);
+    }
+
+    public void getPlay(String sourceKey, String playFlag, String progressKey, String url, String subtitleKey,
+                        String playbackSessionId) {
+        cancelPlay();
+        final String requestTag = playbackSessionId == null
+                ? "play:" + java.util.UUID.randomUUID() : "play:" + playbackSessionId;
+        final ExecutorService requestExecutor = AppExecutors.newParsePool("play");
+        final SettableFuture<JSONObject> resultFuture = new SettableFuture<>();
+        synchronized (playRequestLock) {
+            threadPoolGetPlay = requestExecutor;
+            playFuture = resultFuture;
+            playRequestTag = requestTag;
+        }
+
+        // The overall 15 second wait starts before extend resolution, so the existing 5 second
+        // extend fallback remains inside (not additional to) the play-request deadline.
+        requestExecutor.execute(() -> awaitPlayResult(requestExecutor, resultFuture, playbackSessionId));
+        SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
+        if (sourceBean == null) {
+            resultFuture.complete(null);
+            return;
+        }
+        if (sourceBean.getType() == 4) {
+            resolvePlayExtend(requestExecutor, resultFuture, sourceBean.getExt(),
+                    resolved -> () -> executePlayRequest(sourceBean, resolved, playFlag, progressKey, url,
+                            subtitleKey, playbackSessionId, requestTag));
+        } else {
+            submitPlayWorker(requestExecutor, resultFuture,
+                    () -> executePlayRequest(sourceBean, null, playFlag, progressKey, url,
+                            subtitleKey, playbackSessionId, requestTag));
+        }
+    }
+
+    private JSONObject executePlayRequest(SourceBean sourceBean, String resolvedExtend, String playFlag,
+                                          String progressKey, String url, String subtitleKey,
+                                          String playbackSessionId, String requestTag) throws Exception {
+        if (Thread.currentThread().isInterrupted()) return null;
+        int type = sourceBean.getType();
+        JSONObject result = null;
+        if (type == 3) {
+            Spider sp = ApiConfig.get().getCSP(sourceBean);
+            String json = sp.playerContent(playFlag, url, ApiConfig.get().getVipParseFlags());
+            result = new JSONObject(json);
+        } else if (type == 0 || type == 1) {
+            result = new JSONObject();
+            String playUrl = sourceBean.getPlayerUrl().trim();
+            String resolvedUrl = resolveKnownShareUrl(url, requestTag + "_share");
+            boolean parse = DefaultConfig.isVideoFormat(resolvedUrl) && playUrl.isEmpty();
+            result.put("parse", BooleanUtils.toInteger(!parse));
+            result.put("url", resolvedUrl);
+            result.put("playUrl", playUrl);
+        } else if (type == 4) {
+            try (okhttp3.Response response = OkGo.<String>get(sourceBean.getApi()).params("play", url)
+                    .params("flag", playFlag).params("extend", resolvedExtend).tag(requestTag).execute()) {
+                if (response.body() == null) throw new java.io.IOException("empty play response");
+                result = new JSONObject(response.body().string());
             }
-            if (result != null) {
-                result.put("key", url);
-                result.put("proKey", progressKey);
-                result.put("subtKey", subtitleKey);
-                if (!result.has("flag"))
-                    result.put("flag", playFlag);
+        }
+        if (result != null) {
+            if (playbackSessionId != null) result.put(PLAY_SESSION_KEY, playbackSessionId);
+            result.put("key", url);
+            result.put("proKey", progressKey);
+            result.put("subtKey", subtitleKey);
+            if (!result.has("flag")) result.put("flag", playFlag);
+        }
+        return result;
+    }
+
+    private interface ExtendContinuation {
+        Callable<JSONObject> withExtend(String resolvedExtend);
+    }
+
+    private void resolvePlayExtend(ExecutorService executor, SettableFuture<JSONObject> resultFuture,
+                                   String extend, ExtendContinuation continuation) {
+        FixUrlResolver resolver = new FixUrlResolver(spThreadPool,
+                AppExecutors.newSingle("fix-url-wait"), AppExecutors.newSingleScheduled("fix-url-timeout"),
+                5000, this::loadFixUrl);
+        synchronized (playRequestLock) {
+            if (threadPoolGetPlay != executor || playFuture != resultFuture) {
+                resolver.close();
+                return;
             }
-            return result;
-        };
-        threadPoolGetPlay.execute(() -> {
-            Future<JSONObject> future = threadPoolGetPlay.submit(callable);
-            try {
-                JSONObject jsonObject = future.get(15, TimeUnit.SECONDS);
-                playResult.postValue(jsonObject);
-            } catch (Throwable e) {
-                e.printStackTrace();
-                playResult.postValue(null);
+            playFixUrlResolver = resolver;
+        }
+        resolver.resolve(extend, resolved -> {
+            synchronized (playRequestLock) {
+                if (playFixUrlResolver == resolver) playFixUrlResolver = null;
+            }
+            resolver.close();
+            if (isCurrentPlayRequest(executor, resultFuture)) {
+                submitPlayWorker(executor, resultFuture, continuation.withExtend(resolved));
             }
         });
     }
 
-    private String resolveKnownShareUrl(String url) {
+    private void submitPlayWorker(ExecutorService executor, SettableFuture<JSONObject> resultFuture,
+                                  Callable<JSONObject> callable) {
+        FutureTask<JSONObject> worker = new FutureTask<JSONObject>(callable) {
+            @Override protected void done() {
+                if (isCancelled()) {
+                    resultFuture.cancel(false);
+                    return;
+                }
+                try {
+                    resultFuture.complete(get());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    resultFuture.completeExceptionally(interrupted);
+                } catch (ExecutionException | CancellationException failure) {
+                    resultFuture.completeExceptionally(failure);
+                }
+            }
+        };
+        synchronized (playRequestLock) {
+            if (threadPoolGetPlay != executor || playFuture != resultFuture || resultFuture.isDone()) {
+                worker.cancel(true);
+                return;
+            }
+            playWorkerFuture = worker;
+        }
+        try {
+            executor.execute(worker);
+        } catch (RuntimeException rejected) {
+            worker.cancel(true);
+            resultFuture.completeExceptionally(rejected);
+        }
+    }
+
+    private void awaitPlayResult(ExecutorService executor, SettableFuture<JSONObject> resultFuture,
+                                 String playbackSessionId) {
+        try {
+            JSONObject value = resultFuture.get(15, TimeUnit.SECONDS);
+            if (isCurrentPlayRequest(executor, resultFuture)) playResult.postValue(value);
+        } catch (Throwable error) {
+            if (isCurrentPlayRequest(executor, resultFuture)) {
+                if (playbackSessionId == null) {
+                    playResult.postValue(null);
+                } else {
+                    try {
+                        JSONObject failure = new JSONObject();
+                        failure.put(PLAY_SESSION_KEY, playbackSessionId);
+                        failure.put(PLAY_ERROR_KEY, error.getClass().getSimpleName());
+                        playResult.postValue(failure);
+                    } catch (Exception jsonError) {
+                        LOG.i("echo--getPlay--error-result: " + jsonError.getClass().getSimpleName());
+                    }
+                }
+            }
+        } finally {
+            resultFuture.cancel(true);
+            Future<?> worker = null;
+            FixUrlResolver resolver = null;
+            synchronized (playRequestLock) {
+                if (threadPoolGetPlay == executor && playFuture == resultFuture) {
+                    // Never read/cancel B's fields from A's late finally after A -> B.
+                    worker = playWorkerFuture;
+                    resolver = playFixUrlResolver;
+                    threadPoolGetPlay = null;
+                    playFuture = null;
+                    playWorkerFuture = null;
+                    playFixUrlResolver = null;
+                    playRequestTag = null;
+                }
+            }
+            if (worker != null) worker.cancel(true);
+            if (resolver != null) resolver.close();
+            executor.shutdownNow();
+        }
+    }
+
+    private boolean isCurrentPlayRequest(ExecutorService executor, Future<JSONObject> future) {
+        synchronized (playRequestLock) {
+            return threadPoolGetPlay == executor && playFuture == future && !future.isCancelled();
+        }
+    }
+
+    public void cancelPlay() {
+        ExecutorService executor;
+        Future<JSONObject> future;
+        Future<?> worker;
+        FixUrlResolver resolver;
+        String requestTag;
+        synchronized (playRequestLock) {
+            executor = threadPoolGetPlay;
+            future = playFuture;
+            worker = playWorkerFuture;
+            resolver = playFixUrlResolver;
+            requestTag = playRequestTag;
+            threadPoolGetPlay = null;
+            playFuture = null;
+            playWorkerFuture = null;
+            playFixUrlResolver = null;
+            playRequestTag = null;
+        }
+        if (future != null) future.cancel(true);
+        if (worker != null) worker.cancel(true);
+        if (resolver != null) resolver.close();
+        if (requestTag != null) {
+            OkGo.getInstance().cancelTag(requestTag);
+            OkGo.getInstance().cancelTag(requestTag + "_share");
+        }
+        if (executor != null) executor.shutdownNow();
+    }
+
+    private String resolveKnownShareUrl(String url, String requestTag) {
         if (TextUtils.isEmpty(url) || DefaultConfig.isVideoFormat(url) || !url.contains("/share/")) return url;
         try {
-            okhttp3.Response response = OkGo.<String>get(url)
+            String html;
+            try (okhttp3.Response response = OkGo.<String>get(url)
                     .headers("User-Agent", "Mozilla/5.0")
-                    .tag("play_share")
-                    .execute();
-            if (response.body() == null) return url;
-            String html = response.body().string();
+                    .tag(requestTag)
+                    .execute()) {
+                if (response.body() == null) return url;
+                html = response.body().string();
+            }
             String direct = findFirstGroup(html,
                     "playlist\\s*=\\s*'\\[\\{\\\"url\\\":\\\"([^\\\"]+)\\\"\\}\\]'",
                     "main\\s*=\\s*\\\"([^\\\"]+\\.m3u8[^\\\"]*)\\\"",
@@ -840,10 +1022,10 @@ public class SourceViewModel extends ViewModel {
             if (TextUtils.isEmpty(direct)) return url;
             direct = direct.replace("\\/", "/").trim();
             String resolved = toAbsoluteUrl(url, direct);
-            LOG.i("echo--resolveKnownShareUrl: " + url + " -> " + resolved);
+            LOG.i("echo--resolveKnownShareUrl: resolved=" + !TextUtils.isEmpty(resolved));
             return TextUtils.isEmpty(resolved) ? url : resolved;
         } catch (Throwable th) {
-            LOG.i("echo--resolveKnownShareUrl--error: " + th.getMessage());
+            LOG.i("echo--resolveKnownShareUrl--error: " + th.getClass().getSimpleName());
             return url;
         }
     }
@@ -867,45 +1049,48 @@ public class SourceViewModel extends ViewModel {
         }
     }
     private static final ConcurrentHashMap<String, String> extendCache = new ConcurrentHashMap<>();
-    private String getFixUrl(final String extend) {
-        if(!extend.startsWith("http"))return extend;
+
+    private void resolveExtend(String extend, FixUrlResolver.Callback callback) {
+        final FixUrlResolver resolver = new FixUrlResolver(spThreadPool,
+                AppExecutors.newSingle("extend-wait"), AppExecutors.newSingleScheduled("extend-timeout"),
+                5000, this::loadFixUrl);
+        try {
+            resolver.resolve(extend, value -> {
+                try {
+                    callback.onResolved(value);
+                } finally {
+                    resolver.close();
+                }
+            });
+        } catch (RuntimeException error) {
+            resolver.close();
+            throw error;
+        }
+    }
+
+    /** Runs only on FixUrlResolver's borrowed I/O worker; never waits on the click/UI thread. */
+    private String loadFixUrl(final String extend) {
+        if (extend == null || !extend.startsWith("http")) return extend;
         final String key = MD5.string2MD5(extend);
-        if (extendCache.containsKey(key)) {
+        String cached = extendCache.get(key);
+        if (cached != null) {
             LOG.i("echo-getFixUrl Cache");
-            return extendCache.get(key);
+            return cached;
         }
         LOG.i("echo-getFixUrl load");
-        Future<String> future = spThreadPool.submit(new Callable<String>() {
-            @Override
-            public String call() {
-                String result = extend;
-                if (extend.startsWith("http://127.0.0.1")) {
-                    String path = extend.replaceAll("^http.+/file/", FileUtils.getRootPath() + "/");
-                    path = path.replaceAll("localhost/", "/");
-                    result = FileUtils.readFileToString(path, "UTF-8");
-                    result = tryMinifyJson(result);
-                    extendCache.putIfAbsent(key, result);
-                } else if (extend.startsWith("http")) {
-                    result = OkHttpUtil.string(extend, null);
-                    if (!result.isEmpty()) {
-                        result = tryMinifyJson(result);
-                        extendCache.putIfAbsent(key, result);
-                    }
-                }
-                return result;
-            }
-        });
-
-        try {
-            return future.get(5, TimeUnit.SECONDS);
-        } catch (TimeoutException te) {
-            te.printStackTrace();
-            future.cancel(true);
-            return extend;
-        } catch (Exception e) {
-            e.printStackTrace();
-            return extend;
+        String result = extend;
+        if (extend.startsWith("http://127.0.0.1")) {
+            String path = extend.replaceAll("^http.+/file/", FileUtils.getRootPath() + "/");
+            path = path.replaceAll("localhost/", "/");
+            result = tryMinifyJson(FileUtils.readFileToString(path, "UTF-8"));
+            extendCache.putIfAbsent(key, result);
+        } else {
+            result = OkHttpUtil.string(extend, null);
+            if (result == null || result.isEmpty()) return extend;
+            result = tryMinifyJson(result);
+            extendCache.putIfAbsent(key, result);
         }
+        return result;
     }
 
     private String tryMinifyJson(String raw) {
@@ -965,8 +1150,9 @@ public class SourceViewModel extends ViewModel {
                         }
                     }
                 }
-            } catch (Throwable th) {
-
+            } catch (RuntimeException error) {
+                // Filters are optional; retain the parsed categories and expose a non-sensitive diagnostic.
+                Log.e("SourceViewModel", "optional sort filters ignored: " + error.getClass().getSimpleName());
             }
             return data;
         } catch (Exception e) {
@@ -1335,7 +1521,9 @@ public class SourceViewModel extends ViewModel {
         if (executorService != null) {
             try {
                 executorService.shutdownNow();
-            } catch (Throwable ignored) {
+            } catch (RuntimeException error) {
+                // shutdownNow is best-effort during ViewModel teardown; report security/runtime failures.
+                Log.e("SourceViewModel", "executor close failed: " + error.getClass().getSimpleName());
             }
         }
     }

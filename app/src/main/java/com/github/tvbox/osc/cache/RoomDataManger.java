@@ -50,7 +50,41 @@ public class RoomDataManger {
         return new GsonBuilder().addSerializationExclusionStrategy(vodInfoStrategy).create();
     }
 
+    /** Copies every persisted scalar on the caller; Gson and DAO work remain on the ordered writer. */
+    public static VodInfo snapshotVodInfo(VodInfo source) {
+        if (source == null) throw new IllegalArgumentException("vodInfo == null");
+        VodInfo snapshot = new VodInfo();
+        snapshot.last = source.last;
+        snapshot.id = source.id;
+        snapshot.tid = source.tid;
+        snapshot.name = source.name;
+        snapshot.type = source.type;
+        snapshot.dt = source.dt;
+        snapshot.pic = source.pic;
+        snapshot.lang = source.lang;
+        snapshot.area = source.area;
+        snapshot.year = source.year;
+        snapshot.state = source.state;
+        snapshot.note = source.note;
+        snapshot.actor = source.actor;
+        snapshot.director = source.director;
+        snapshot.des = source.des;
+        snapshot.playFlag = source.playFlag;
+        snapshot.playIndex = source.playIndex;
+        snapshot.playGroup = source.playGroup;
+        snapshot.playGroupCount = source.playGroupCount;
+        snapshot.playNote = source.playNote;
+        snapshot.sourceKey = source.sourceKey;
+        snapshot.playerCfg = source.playerCfg;
+        snapshot.reverseSort = source.reverseSort;
+        // seriesFlags/seriesMap are excluded by vodInfoStrategy and deliberately not shared.
+        return snapshot;
+    }
+
     public static void insertVodRecord(String sourceKey, VodInfo vodInfo) {
+        if (sourceKey == null || vodInfo == null || vodInfo.id == null) {
+            throw new IllegalArgumentException("invalid vod history input");
+        }
         VodRecord record = AppDataManager.get().getVodRecordDao().getVodRecord(sourceKey, vodInfo.id);
         if (record == null) {
             record = new VodRecord();

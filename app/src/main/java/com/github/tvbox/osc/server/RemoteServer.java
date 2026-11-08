@@ -12,6 +12,12 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.event.ServerEvent;
+import com.github.tvbox.osc.core.playback.HeaderSnapshot;
+import com.github.tvbox.osc.core.playback.PlaybackGeneration;
+import com.github.tvbox.osc.core.playback.PlaybackSessionRegistry;
+import com.github.tvbox.osc.core.playback.PlaylistEntry;
+import com.github.tvbox.osc.core.playback.SegmentRequest;
+import com.github.tvbox.osc.core.proxy.ProxyAdmissionController;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.PlaybackTrace;
@@ -28,10 +34,8 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InterruptedIOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
@@ -69,16 +73,24 @@ public class RemoteServer extends NanoHTTPD {
     private ArrayList < RequestProcess > postRequestList = new ArrayList < > ();
     private static final String PATTERN_ETH_STR = "^eth\\d+$";
     private static final Pattern ETH_PATTERN = Pattern.compile(PATTERN_ETH_STR);
-    public static String m3u8Content;
-    private static final ConcurrentHashMap<String, String> m3u8Sessions = new ConcurrentHashMap<>();
+    private static final PlaybackSessionRegistry PLAYBACK_SESSIONS = new PlaybackSessionRegistry();
     public static String vodName;
     public static String artist;
     private static final Response.IStatus HTTP_BAD_GATEWAY = new SimpleStatus(502, "Bad Gateway");
     private static final Response.IStatus HTTP_GATEWAY_TIMEOUT = new SimpleStatus(504, "Gateway Timeout");
+    private static final Response.IStatus HTTP_TOO_MANY_REQUESTS = new SimpleStatus(429, "Too Many Requests");
+    private static final Response.IStatus HTTP_SERVICE_UNAVAILABLE = new SimpleStatus(503, "Service Unavailable");
     /** /m3u8-proxy：幂等 GET 最多两次；每次 OkHttp callTimeout=2s，总失败窗口约 4s。 */
     private static final int M3U8_PROXY_MAX_ATTEMPTS = 2;
     /** 流式投递兜底预算；专用 client 的 2s callTimeout 是更严格的上限。 */
     private static final long M3U8_PROXY_STREAM_BUDGET_MS = 4500;
+    /* Explicit resource caps, not a calibrated performance/concurrency tuning claim. */
+    private static final int M3U8_PROXY_MAX_IN_FLIGHT = 8;
+    private static final int M3U8_PROXY_MAX_QUEUED = 8;
+    private static final long M3U8_PROXY_ADMISSION_WAIT_MS = 250;
+    private ProxyAdmissionController proxyAdmission = new ProxyAdmissionController(
+            M3U8_PROXY_MAX_IN_FLIGHT, M3U8_PROXY_MAX_QUEUED);
+    private M3u8ProxyEngine proxyEngine = createProxyEngine(proxyAdmission);
 
     public RemoteServer(int port, Context context) {
         super(port);
@@ -102,7 +114,11 @@ public class RemoteServer extends NanoHTTPD {
     }
 
     @Override
-    public void start(int timeout, boolean daemon) throws IOException {
+    public synchronized void start(int timeout, boolean daemon) throws IOException {
+        if (!proxyAdmission.accepting()) {
+            proxyAdmission = new ProxyAdmissionController(M3U8_PROXY_MAX_IN_FLIGHT, M3U8_PROXY_MAX_QUEUED);
+            proxyEngine = createProxyEngine(proxyAdmission);
+        }
         isStarted = true;
         super.start(timeout, daemon);
         EventBus.getDefault().post(new ServerEvent(ServerEvent.SERVER_SUCCESS));
@@ -110,8 +126,15 @@ public class RemoteServer extends NanoHTTPD {
 
     @Override
     public void stop() {
+        proxyEngine.close();
         super.stop();
         isStarted = false;
+    }
+
+    private M3u8ProxyEngine createProxyEngine(ProxyAdmissionController controller) {
+        return new M3u8ProxyEngine(M3U8_PROXY_MAX_ATTEMPTS, M3U8_PROXY_STREAM_BUDGET_MS,
+                M3U8_PROXY_ADMISSION_WAIT_MS, controller, new OkHttpTransport(),
+                SystemClock::elapsedRealtime, PlaybackTrace::event);
     }
 
     private Response getProxy(Object[] rs){
@@ -203,8 +226,8 @@ public class RemoteServer extends NanoHTTPD {
                         rs = new byte[0];
                     }
                     return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/dns-message", new ByteArrayInputStream(rs), rs.length);
-                } else if (fileName.equals("/m3u8-proxy")) {
-                    return proxyM3u8Segment(session);
+                } else if (fileName.startsWith("/m3u8-proxy/")) {
+                    return proxyM3u8Segment(session, fileName);
                 } else if (fileName.equals("/m3u8") || fileName.equals("/m3u8.m3u8") || fileName.startsWith("/m3u8/")) {
                     String content = getM3u8Content(fileName);
                     if (content == null) {
@@ -321,131 +344,103 @@ public class RemoteServer extends NanoHTTPD {
         return isStarted;
     }
 
-    public static void putM3u8Session(String sessionId, String content) {
-        if (sessionId == null || sessionId.length() == 0 || content == null) return;
-        m3u8Sessions.put(sessionId, content);
+    public static PlaybackGeneration activatePlayback(String ownerId, String opaqueToken) {
+        return PLAYBACK_SESSIONS.activate(ownerId, opaqueToken);
     }
 
-    public static void removeM3u8Session(String sessionId) {
-        if (sessionId == null || sessionId.length() == 0) return;
-        m3u8Sessions.remove(sessionId);
+    public static boolean isPlaybackActive(PlaybackGeneration generation) {
+        return PLAYBACK_SESSIONS.isActive(generation);
+    }
+
+    public static PlaybackGeneration playbackGeneration(String ownerId, String opaqueToken) {
+        return PLAYBACK_SESSIONS.findActive(ownerId, opaqueToken);
+    }
+
+    public static PlaylistEntry putM3u8Session(PlaybackGeneration generation, String content,
+                                               Map<String, String> headers, Map<String, String> segmentTargets) {
+        if (generation == null || content == null || segmentTargets == null) return null;
+        return PLAYBACK_SESSIONS.putIfActive(generation, content, new HeaderSnapshot(headers), segmentTargets);
+    }
+
+    public static void removeM3u8Session(PlaybackGeneration generation) {
+        if (generation != null) PLAYBACK_SESSIONS.deactivate(generation);
+    }
+
+    public static void removeM3u8Session(PlaybackGeneration generation, long entryVersion) {
+        if (generation != null) PLAYBACK_SESSIONS.removeIfSame(generation, entryVersion);
     }
 
     private String getM3u8Content(String fileName) {
-        if (!fileName.startsWith("/m3u8/")) return m3u8Content;
+        if (!fileName.startsWith("/m3u8/")) return null;
         String sessionId = fileName.substring("/m3u8/".length());
         if (sessionId.endsWith(".m3u8")) sessionId = sessionId.substring(0, sessionId.length() - ".m3u8".length());
-        return m3u8Sessions.get(sessionId);
+        return PLAYBACK_SESSIONS.readPlaylist(sessionId);
     }
 
-    private Response proxyM3u8Segment(IHTTPSession session) {
-        okhttp3.Response upstream = null;
-        long started = SystemClock.elapsedRealtime();
+    private Response proxyM3u8Segment(IHTTPSession session, String fileName) {
+        String[] parts = fileName.split("/");
+        if (parts.length != 4) {
+            return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_REQUEST, NanoHTTPD.MIME_PLAINTEXT, "invalid opaque segment");
+        }
+        PlaylistEntry entry = PLAYBACK_SESSIONS.readEntry(parts[2]);
+        if (entry == null) {
+            return NanoHTTPD.newFixedLengthResponse(Response.Status.NOT_FOUND, NanoHTTPD.MIME_PLAINTEXT, "m3u8 session not found");
+        }
+        String traceSessionId = entry.generation().opaque();
+        SegmentRequest segment;
         try {
-            String url = session.getParms().get("url");
-            if (url == null || url.length() == 0) {
-                return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_REQUEST, NanoHTTPD.MIME_PLAINTEXT, "missing url");
-            }
-            // NanoHTTPD getParms() 已 URL-decode 一次；此处必须直接使用，避免签名参数二次解码。
-            Request.Builder builder = new Request.Builder().url(url).get();
-            String range = session.getHeaders().get("range");
-            if (range != null && range.length() > 0) builder.header("Range", range);
-            String userAgent = session.getHeaders().get("user-agent");
-            if (userAgent != null && userAgent.length() > 0) builder.header("User-Agent", userAgent);
+            segment = SegmentRequest.create(entry, parts[3], session.getHeaders().get("range"),
+                    session.getHeaders().get("user-agent"));
+        } catch (IllegalArgumentException unknownSegment) {
+            return NanoHTTPD.newFixedLengthResponse(Response.Status.NOT_FOUND, NanoHTTPD.MIME_PLAINTEXT, "segment not found");
+        }
+        String url = segment.target();
+        M3u8ProxyEngine.Result result = proxyEngine.open(traceSessionId, url, segment.headers());
+        if (!result.isUpstreamStream()) {
+            return NanoHTTPD.newFixedLengthResponse(statusForCode(result.statusCode()),
+                    NanoHTTPD.MIME_PLAINTEXT, result.message());
+        }
 
-            upstream = executeUpstreamWithRetry(builder.build(), started);
-            ResponseBody body = upstream.body();
-            Response.IStatus status = statusForCode(upstream.code());
-            if (!upstream.isSuccessful()) {
-                String message = upstream.message() == null ? "upstream error" : upstream.message();
-                closeQuietly(upstream);
-                return NanoHTTPD.newFixedLengthResponse(status, NanoHTTPD.MIME_PLAINTEXT, message);
-            }
-            if (body == null) {
-                closeQuietly(upstream);
-                return NanoHTTPD.newFixedLengthResponse(HTTP_BAD_GATEWAY, NanoHTTPD.MIME_PLAINTEXT, "empty body");
-            }
-
-            String mime = body.contentType() == null ? mimeForUrl(url) : body.contentType().toString();
-            long contentLength = body.contentLength();
-            UpstreamInputStream upstreamStream = new UpstreamInputStream(body.byteStream(), upstream);
+        InputStream upstreamStream = result.stream();
+        try {
+            String mime = result.contentType() == null ? mimeForUrl(url) : result.contentType();
+            long contentLength = result.contentLength();
+            Response.IStatus status = statusForCode(result.statusCode());
             Response response = contentLength >= 0
                     ? NanoHTTPD.newFixedLengthResponse(status, mime, upstreamStream, contentLength)
                     : NanoHTTPD.newChunkedResponse(status, mime, upstreamStream);
-            addUpstreamHeader(response, upstream, "Content-Range");
-            addUpstreamHeader(response, upstream, "Accept-Ranges");
-            addUpstreamHeader(response, upstream, "ETag");
-            addUpstreamHeader(response, upstream, "Last-Modified");
-            addUpstreamHeader(response, upstream, "Expires");
-            response.addHeader("X-Proxy-Elapsed", String.valueOf(SystemClock.elapsedRealtime() - started));
+            addResultHeader(response, result, "Content-Range");
+            addResultHeader(response, result, "Accept-Ranges");
+            addResultHeader(response, result, "ETag");
+            addResultHeader(response, result, "Last-Modified");
+            addResultHeader(response, result, "Expires");
+            response.addHeader("X-Proxy-Elapsed", String.valueOf(result.elapsedMs()));
             response.addHeader("Cache-Control", "no-store");
             return response;
-        } catch (Throwable th) {
-            closeQuietly(upstream);
-            long elapsed = SystemClock.elapsedRealtime() - started;
-            if (isTimeout(th)) {
-                traceSegmentFail("504", elapsed, th);
-                return NanoHTTPD.newFixedLengthResponse(HTTP_GATEWAY_TIMEOUT, NanoHTTPD.MIME_PLAINTEXT, "upstream timeout");
-            }
-            if (isClientAbort(th)) {
-                traceSegmentFail("client-abort", elapsed, th);
-                return NanoHTTPD.newFixedLengthResponse(Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "client aborted");
-            }
-            traceSegmentFail("502", elapsed, th);
-            return NanoHTTPD.newFixedLengthResponse(HTTP_BAD_GATEWAY, NanoHTTPD.MIME_PLAINTEXT, th.getMessage() == null ? "proxy error" : th.getMessage());
-        }
-    }
-
-    /**
-     * 幂等 GET 快速失败策略：使用全调用 2s 硬超时的专用 client，失败重试 1 次后向上抛出，
-     * 最坏约 4s 由调用方映射 502/504，使 ffmpeg reconnect 有机会介入。
-     */
-    private static okhttp3.Response executeUpstreamWithRetry(Request request, long started) throws IOException {
-        IOException lastError = null;
-        for (int attempt = 1; attempt <= M3U8_PROXY_MAX_ATTEMPTS; attempt++) {
+        } catch (Throwable adapterError) {
             try {
-                return OkGoHelper.getM3u8ProxyClient().newCall(request).execute();
-            } catch (IOException e) {
-                lastError = e;
-                PlaybackTrace.event(null, "M3U8_PROXY_SEGMENT_RETRY", "attempt=" + attempt + " ms=" + (SystemClock.elapsedRealtime() - started) + " err=" + e.getClass().getSimpleName());
+                upstreamStream.close();
+            } catch (IOException closeError) {
+                PlaybackTrace.event(traceSessionId, "M3U8_PROXY_ADAPTER_CLOSE",
+                        "err=" + closeError.getClass().getSimpleName());
             }
+            PlaybackTrace.event(traceSessionId, "M3U8_PROXY_ADAPTER_FAIL",
+                    "err=" + adapterError.getClass().getSimpleName());
+            return NanoHTTPD.newFixedLengthResponse(HTTP_BAD_GATEWAY, NanoHTTPD.MIME_PLAINTEXT, "proxy error");
         }
-        // lastError 必非 null（循环至少执行一次且全部失败才会走到这里）
-        throw lastError == null ? new IOException("upstream execute failed") : lastError;
-    }
-
-    private static void traceSegmentFail(String status, long elapsedMs, Throwable th) {
-        PlaybackTrace.event(null, "M3U8_PROXY_SEGMENT_FAIL", "status=" + status + " ms=" + elapsedMs + " err=" + (th == null ? "none" : th.getClass().getSimpleName()));
     }
 
     private Response.IStatus statusForCode(int code) {
+        if (code == 429) return HTTP_TOO_MANY_REQUESTS;
+        if (code == 503) return HTTP_SERVICE_UNAVAILABLE;
+        if (code == 504) return HTTP_GATEWAY_TIMEOUT;
+        if (code == 502) return HTTP_BAD_GATEWAY;
         Response.IStatus status = Response.Status.lookup(code);
         return status == null ? HTTP_BAD_GATEWAY : status;
     }
 
-    private static boolean isTimeout(Throwable th) {
-        while (th != null) {
-            // OkHttp callTimeout 使用 InterruptedIOException("timeout")，普通读超时是其子类 SocketTimeoutException。
-            if (th instanceof InterruptedIOException) return true;
-            th = th.getCause();
-        }
-        return false;
-    }
-
-    private static boolean isClientAbort(Throwable th) {
-        while (th != null) {
-            String message = th.getMessage();
-            if (message != null) {
-                String lower = message.toLowerCase();
-                if (lower.contains("broken pipe") || lower.contains("connection reset") || lower.contains("socket closed")) return true;
-            }
-            th = th.getCause();
-        }
-        return false;
-    }
-
-    private void addUpstreamHeader(Response response, okhttp3.Response upstream, String name) {
-        String value = upstream.header(name);
+    private void addResultHeader(Response response, M3u8ProxyEngine.Result result, String name) {
+        String value = result.header(name);
         if (value != null && value.length() > 0) response.addHeader(name, value);
     }
 
@@ -458,11 +453,6 @@ public class RemoteServer extends NanoHTTPD {
         return "application/octet-stream";
     }
 
-    private static void closeQuietly(okhttp3.Response response) {
-        if (response == null) return;
-        response.close();
-    }
-
     private static class SimpleStatus implements Response.IStatus {
         private final int code;
         private final String text;
@@ -472,78 +462,51 @@ public class RemoteServer extends NanoHTTPD {
             this.text = text;
         }
 
-        @Override
-        public int getRequestStatus() {
-            return code;
-        }
+        @Override public int getRequestStatus() { return code; }
+        @Override public String getDescription() { return code + " " + text; }
+    }
 
-        @Override
-        public String getDescription() {
-            return code + " " + text;
+    /** Thin OkHttp adapter; the shared client/pool/dispatcher remain unchanged. */
+    private static final class OkHttpTransport implements M3u8ProxyEngine.Transport {
+        @Override public M3u8ProxyEngine.TransportCall newCall(String target, Map<String, String> headers) {
+            Request.Builder builder = new Request.Builder().url(target).get();
+            for (Map.Entry<String, String> header : headers.entrySet()) {
+                builder.header(header.getKey(), header.getValue());
+            }
+            return new OkHttpCall(OkGoHelper.getM3u8ProxyClient().newCall(builder.build()));
         }
     }
 
-    private static class UpstreamInputStream extends FilterInputStream {
+    private static final class OkHttpCall implements M3u8ProxyEngine.TransportCall {
+        private final okhttp3.Call call;
+        OkHttpCall(okhttp3.Call call) { this.call = call; }
+        @Override public M3u8ProxyEngine.TransportResponse execute() throws IOException {
+            return new OkHttpResponse(call.execute());
+        }
+        @Override public void cancel() { call.cancel(); }
+    }
+
+    private static final class OkHttpResponse implements M3u8ProxyEngine.TransportResponse {
         private final okhttp3.Response response;
-        private final long started;
-        private boolean budgetExceeded;
-
-        UpstreamInputStream(InputStream inputStream, okhttp3.Response response) {
-            super(inputStream);
-            this.response = response;
-            this.started = SystemClock.elapsedRealtime();
+        OkHttpResponse(okhttp3.Response response) { this.response = response; }
+        @Override public int code() { return response.code(); }
+        @Override public boolean isSuccessful() { return response.isSuccessful(); }
+        @Override public M3u8ProxyEngine.TransportBody body() {
+            ResponseBody body = response.body();
+            return body == null ? null : new OkHttpBody(body);
         }
+        @Override public String header(String name) { return response.header(name); }
+        @Override public void close() { response.close(); }
+    }
 
-        @Override
-        public int read() throws IOException {
-            checkStreamBudget();
-            try {
-                return super.read();
-            } catch (IOException e) {
-                if (isClientAbort(e)) return -1;
-                throw e;
-            }
+    private static final class OkHttpBody implements M3u8ProxyEngine.TransportBody {
+        private final ResponseBody body;
+        OkHttpBody(ResponseBody body) { this.body = body; }
+        @Override public String contentType() {
+            return body.contentType() == null ? null : body.contentType().toString();
         }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            checkStreamBudget();
-            try {
-                return super.read(b, off, len);
-            } catch (IOException e) {
-                if (isClientAbort(e)) return -1;
-                throw e;
-            }
-        }
-
-        /** 慢速滴漏型上游可无限绕过单次 read 超时；总预算超时后强制失败，让 ffmpeg 走 reconnect */
-        private void checkStreamBudget() throws IOException {
-            if (budgetExceeded) return;
-            if (SystemClock.elapsedRealtime() - started > M3U8_PROXY_STREAM_BUDGET_MS) {
-                budgetExceeded = true;
-                PlaybackTrace.event(null, "M3U8_PROXY_SEGMENT_FAIL", "status=stream-budget ms=" + M3U8_PROXY_STREAM_BUDGET_MS);
-                throw new IOException("upstream stream budget exceeded");
-            }
-        }
-
-        @Override
-        public long skip(long n) throws IOException {
-            try {
-                return super.skip(n);
-            } catch (IOException e) {
-                if (isClientAbort(e)) return 0;
-                throw e;
-            }
-        }
-
-        @Override
-        public void close() throws IOException {
-            try {
-                super.close();
-            } finally {
-                response.close();
-            }
-        }
+        @Override public long contentLength() { return body.contentLength(); }
+        @Override public InputStream byteStream() { return body.byteStream(); }
     }
 
     public String getServerAddress() {

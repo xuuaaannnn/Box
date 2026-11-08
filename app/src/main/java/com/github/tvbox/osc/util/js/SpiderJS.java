@@ -26,6 +26,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SpiderJS extends Spider {
 
@@ -35,6 +37,8 @@ public class SpiderJS extends Spider {
 
     public QuickJSContext runtime;
     public ExecutorService executor;
+    private Global global;
+    private final AtomicBoolean destroyed = new AtomicBoolean();
 
     public SpiderJS(String key, String js, Class<?> cls) throws Exception {
         this.js = js;
@@ -44,10 +48,19 @@ public class SpiderJS extends Spider {
     }
     
     public void destroy() {
-        submit(() -> {
-            executor.shutdownNow();
-            runtime.destroy();
-        });
+        if (!destroyed.compareAndSet(false, true)) return;
+        try {
+            submit(() -> {
+                if (global != null) {
+                    global.close();
+                } else {
+                    executor.shutdown();
+                    if (runtime != null) runtime.destroy();
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            LOG.e(new IllegalStateException("QuickJS executor stopped before destroy", rejected));
+        }
     }
     
     private void submit(Runnable runnable) {
@@ -78,7 +91,8 @@ public class SpiderJS extends Spider {
             });
 
             initConsole();
-            runtime.getGlobalObject().bind(new Global(executor));
+            global = new Global(executor);
+            runtime.getGlobalObject().bind(global);
 
             if(cls != null){
                 Class<?>[] classes = cls.getDeclaredClasses();
@@ -150,7 +164,8 @@ public class SpiderJS extends Spider {
     }
 
     public void cancelByTag() {
-        Connect.cancelByTag("js_okhttp_tag");
+        Global current = global;
+        if (current != null) current.cancelRequests();
     }
 
     @Override

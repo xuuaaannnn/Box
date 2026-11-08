@@ -159,19 +159,26 @@ public class M3U8 {
         String dominant = dominantBucket(buckets);
         if (dominant.length() == 0) return null;
 
-        int adCount = 0;
+        boolean[] candidates = new boolean[lines.length];
         for (int i = 0; i < lines.length; i++) {
-            if (!isSegmentLine(lines[i])) continue;
-            String bucket = domainFiltering ? domainBucket(lines[i]) : prefixBucket(lines[i]);
-            if (bucket == null) continue; // 未参与投票的分片绝不在过滤阶段被误删
-            Integer count = buckets.get(bucket);
-            boolean retain = bucket.equals(dominant) || (count != null && count > TIMES_NO_AD);
-            if (retain) continue;
-            // 0.8 投票本身不足以区分双 CDN 正片与广告；要求结构边界作为第二个独立信号。
-            if (!hasOpeningDiscontinuity(lines, i, buckets, dominant, domainFiltering)) continue;
-            markSegmentRemoved(lines, i);
-            adCount++;
+            candidates[i] = isSegmentLine(lines[i])
+                    && isMinorityCandidate(lines[i], buckets, dominant, domainFiltering);
         }
+        // opening[i] 等价于旧实现从 i 向前回扫：候选 run 不回跨非候选分片或 ENDLIST。
+        boolean[] opening = new boolean[lines.length];
+        boolean discontinuityInRun = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (line.equals(TAG_DISCONTINUITY)) {
+                discontinuityInRun = true;
+            } else if (line.equals(TAG_ENDLIST)) {
+                discontinuityInRun = false;
+            } else if (isSegmentLine(line)) {
+                if (candidates[i]) opening[i] = discontinuityInRun;
+                else discontinuityInRun = false;
+            }
+        }
+        int adCount = markCandidateSegmentsRemoved(lines, candidates, opening);
         if (adCount == 0) return null;
         return new FilterResult(joinLines(lines, "\n"), domainFiltering ? "domain" : "prefix", adCount);
     }
@@ -226,25 +233,6 @@ public class M3U8 {
         return path < 0 ? line : line.substring(0, path);
     }
 
-    /**
-     * 同一连续少数派候选 run 必须具有块首 DISCONTINUITY。只看块尾会把广告前的合法
-     * intro/正片误判为广告；跨过相邻候选分片可识别整个多分片（含分布式域名）广告块。
-     */
-    private static boolean hasOpeningDiscontinuity(String[] lines, int index, Map<String, Integer> buckets,
-                                                    String dominant, boolean domainFiltering) {
-        for (int i = index - 1; i >= 0; i--) {
-            String line = lines[i];
-            if (isSegmentLine(line)) {
-                if (!isMinorityCandidate(line, buckets, dominant, domainFiltering)) break;
-            } else if (line.equals(TAG_DISCONTINUITY)) {
-                return true;
-            } else if (line.equals(TAG_ENDLIST)) {
-                break;
-            }
-        }
-        return false;
-    }
-
     private static boolean isMinorityCandidate(String line, Map<String, Integer> buckets,
                                                 String dominant, boolean domainFiltering) {
         String bucket = domainFiltering ? domainBucket(line) : prefixBucket(line);
@@ -253,28 +241,69 @@ public class M3U8 {
         return count != null && count <= TIMES_NO_AD;
     }
 
-    /** 删除分片及其所属 EXTINF/BYTERANGE/PDT；KEY/DISCONTINUITY 留给 removal-aware 收尾。 */
-    private static void markSegmentRemoved(String[] lines, int index) {
-        lines[index] = REMOVED_SEGMENT;
-        for (int i = index - 1; i >= 0; i--) {
-            String line = lines[i];
-            if (line.startsWith(TAG_MEDIA_DURATION)) {
-                lines[i] = REMOVED_SEGMENT;
-                return;
+    /**
+     * Replays legacy removal in encounter order without rescanning tombstones/empty metadata.
+     * Each deleted or skippable line is linked once; every candidate examines at most one live boundary.
+     */
+    private static int markCandidateSegmentsRemoved(String[] lines, boolean[] candidates, boolean[] opening) {
+        int[] previousLive = new int[lines.length];
+        for (int i = 0; i < lines.length; i++) previousLive[i] = i;
+        int adCount = 0;
+        for (int index = 0; index < lines.length; index++) {
+            if (!candidates[index] || !opening[index]) continue;
+            adCount++;
+            removeLine(lines, previousLive, index, REMOVED_SEGMENT);
+            int cursor = previousLive(previousLive, index - 1);
+            while (cursor >= 0) {
+                String line = lines[cursor];
+                if (line.startsWith(TAG_MEDIA_DURATION)) {
+                    removeLine(lines, previousLive, cursor, REMOVED_SEGMENT);
+                    break;
+                }
+                if (line.startsWith(TAG_BYTERANGE) || line.startsWith(TAG_PROGRAM_DATE_TIME)) {
+                    removeLine(lines, previousLive, cursor, REMOVED_SEGMENT);
+                    cursor = previousLive(previousLive, cursor - 1);
+                    continue;
+                }
+                if (line.length() == 0 || isRemoved(line)) {
+                    skipLine(previousLive, cursor);
+                    cursor = previousLive(previousLive, cursor - 1);
+                    continue;
+                }
+                if (line.startsWith("#")) {
+                    // Shared KEY/MAP/DISCONTINUITY are live boundaries, not owned metadata.
+                    if (line.startsWith(TAG_KEY) || line.equals(TAG_DISCONTINUITY) || line.startsWith("#EXT-X-MAP")) break;
+                    removeLine(lines, previousLive, cursor, REMOVED_TAG);
+                    cursor = previousLive(previousLive, cursor - 1);
+                    continue;
+                }
+                break;
             }
-            if (line.startsWith(TAG_BYTERANGE) || line.startsWith(TAG_PROGRAM_DATE_TIME)) {
-                lines[i] = REMOVED_SEGMENT;
-                continue;
-            }
-            if (line.length() == 0 || isRemoved(line)) continue;
-            if (line.startsWith("#")) {
-                // 普通注释从属于该分片；共享 KEY/MAP/DISCONTINUITY 不得在这里级联误删。
-                if (line.startsWith(TAG_KEY) || line.equals(TAG_DISCONTINUITY) || line.startsWith("#EXT-X-MAP")) return;
-                lines[i] = REMOVED_TAG;
-                continue;
-            }
-            return;
         }
+        return adCount;
+    }
+
+    private static void removeLine(String[] lines, int[] previousLive, int index, String marker) {
+        lines[index] = marker;
+        previousLive[index] = previousLive(previousLive, index - 1);
+    }
+
+    private static void skipLine(int[] previousLive, int index) {
+        previousLive[index] = previousLive(previousLive, index - 1);
+    }
+
+    /** Iterative find with path compression; no recursive stack on a 2 MiB playlist. */
+    private static int previousLive(int[] previousLive, int index) {
+        if (index < 0) return -1;
+        int root = index;
+        while (root >= 0 && previousLive[root] != root) root = previousLive[root];
+        int current = index;
+        while (current >= 0 && previousLive[current] != current) {
+            int next = previousLive[current];
+            previousLive[current] = root;
+            current = next;
+        }
+        return root;
     }
 
     private static FilterResult get(String tsUrlPre, String resolvedContent) {
@@ -422,76 +451,84 @@ public class M3U8 {
      * 广告 KEY→被删 EXTINF 因删除感知而清除；无尾部 DISC 的广告 KEY 同样可清除。
      */
     private static void removeOrphanKeyTags(String[] lines) {
+        // Exact legacy skip/break semantics: empty/RM_TAG/comments/MAP/BYTERANGE/PDT
+        // are skipped; RM_SEG orphans; DISC/RM_DISC/INF/segment/KEY/ENDLIST preserve.
+        boolean[] orphanAfter = new boolean[lines.length];
+        boolean removedSegmentBeforeBreak = false;
+        for (int i = lines.length - 1; i >= 0; i--) {
+            orphanAfter[i] = removedSegmentBeforeBreak;
+            String line = lines[i];
+            if (line.length() == 0 || line.equals(REMOVED_TAG)) continue;
+            if (line.equals(REMOVED_SEGMENT)) {
+                removedSegmentBeforeBreak = true;
+            } else if (line.equals(REMOVED_DISCONTINUITY) || line.equals(TAG_DISCONTINUITY)
+                    || line.startsWith(TAG_MEDIA_DURATION) || isSegmentLine(line)
+                    || line.startsWith(TAG_KEY) || line.equals(TAG_ENDLIST)) {
+                removedSegmentBeforeBreak = false;
+            }
+        }
         for (int i = 0; i < lines.length; i++) {
-            if (!lines[i].startsWith(TAG_KEY) || isRemoved(lines[i])) continue;
-            for (int j = i + 1; j < lines.length; j++) {
-                String next = lines[j];
-                if (next.length() == 0 || next.equals(REMOVED_TAG)) continue;
-                if (next.equals(REMOVED_SEGMENT)) {
-                    lines[i] = REMOVED_TAG;
-                    break;
-                }
-                if (next.equals(REMOVED_DISCONTINUITY) || next.equals(TAG_DISCONTINUITY)
-                        || next.startsWith(TAG_MEDIA_DURATION) || isSegmentLine(next)
-                        || next.startsWith(TAG_KEY) || next.equals(TAG_ENDLIST)) break;
+            if (lines[i].startsWith(TAG_KEY) && !isRemoved(lines[i]) && orphanAfter[i]) {
+                lines[i] = REMOVED_TAG;
             }
         }
     }
 
     /** 删除广告块后，若下一 KEY 前已无任何存活分片，前一个 KEY 已被后者取代。 */
     private static void removeSupersededKeyTags(String[] lines) {
+        // Empty/removed/DISC and non-decisive metadata are skipped. KEY/ENDLIST supersede;
+        // INF/segment terminate the search and preserve the earlier key.
+        boolean[] supersededAfter = new boolean[lines.length];
+        boolean keyOrEndBeforeSegment = false;
+        for (int i = lines.length - 1; i >= 0; i--) {
+            supersededAfter[i] = keyOrEndBeforeSegment;
+            String line = lines[i];
+            if (line.length() == 0 || isRemoved(line) || line.equals(TAG_DISCONTINUITY)) continue;
+            if (line.startsWith(TAG_KEY) || line.equals(TAG_ENDLIST)) {
+                keyOrEndBeforeSegment = true;
+            } else if (line.startsWith(TAG_MEDIA_DURATION) || isSegmentLine(line)) {
+                keyOrEndBeforeSegment = false;
+            }
+        }
         for (int i = 0; i < lines.length; i++) {
-            if (!lines[i].startsWith(TAG_KEY) || isRemoved(lines[i])) continue;
-            for (int j = i + 1; j < lines.length; j++) {
-                String next = lines[j];
-                if (next.length() == 0 || isRemoved(next) || next.equals(TAG_DISCONTINUITY)) continue;
-                if (next.startsWith(TAG_KEY) || next.equals(TAG_ENDLIST)) {
-                    lines[i] = REMOVED_TAG;
-                    break;
-                }
-                if (next.startsWith(TAG_MEDIA_DURATION) || isSegmentLine(next)) break;
+            if (lines[i].startsWith(TAG_KEY) && !isRemoved(lines[i]) && supersededAfter[i]) {
+                lines[i] = REMOVED_TAG;
             }
         }
     }
 
     private static void removeOrphanDiscontinuityTags(String[] lines) {
-        // 删除后相邻/位于 ENDLIST 前的 DISCONTINUITY；从后往前级联处理。
+        // 反向维护 nextMeaningful，保留旧实现删除后相邻 DISCONTINUITY 的级联语义。
+        String next = null;
         for (int i = lines.length - 1; i >= 0; i--) {
-            if (!lines[i].equals(TAG_DISCONTINUITY)) continue;
-            String next = nextMeaningful(lines, i + 1);
-            if (next == null || next.equals(TAG_DISCONTINUITY) || next.equals(TAG_ENDLIST)) {
+            if (lines[i].equals(TAG_DISCONTINUITY)
+                    && (next == null || next.equals(TAG_DISCONTINUITY) || next.equals(TAG_ENDLIST))) {
                 lines[i] = REMOVED_DISCONTINUITY;
             }
+            if (lines[i].length() != 0 && !isRemoved(lines[i])) next = lines[i];
         }
-        // 广告位于片头时，剩余 DISCONTINUITY 前没有任何存活正片，同样属于悬空标签。
+        boolean segmentBefore = false;
         for (int i = 0; i < lines.length; i++) {
-            if (lines[i].equals(TAG_DISCONTINUITY) && !hasSurvivingSegmentBefore(lines, i)) {
-                lines[i] = REMOVED_DISCONTINUITY;
-            }
+            if (lines[i].equals(TAG_DISCONTINUITY) && !segmentBefore) lines[i] = REMOVED_DISCONTINUITY;
+            if (isSegmentLine(lines[i])) segmentBefore = true;
         }
     }
 
-    private static String nextMeaningful(String[] lines, int from) {
-        for (int i = from; i < lines.length; i++) {
-            if (lines[i].length() != 0 && !isRemoved(lines[i])) return lines[i];
-        }
-        return null;
-    }
-
-    private static boolean hasSurvivingSegmentBefore(String[] lines, int from) {
-        for (int i = from - 1; i >= 0; i--) {
-            if (isSegmentLine(lines[i])) return true;
-        }
-        return false;
-    }
-
-    /** 独立结构门：任何不合法产出都返回 null，由公开入口透传原始内容。 */
+    /** 独立结构门：固定元数据预计算后为 O(N)，不在 DISCONTINUITY 循环内复制/回扫。 */
     private static boolean isValidMediaPlaylist(List<String> lines) {
         if (lines.isEmpty() || !lines.get(0).startsWith("#EXTM3U")) return false;
+        int size = lines.size();
+        boolean[] segmentBefore = new boolean[size];
+        boolean[] segmentAfter = new boolean[size];
+        int[] nextSegment = new int[size];
+        int[] nextKeyOrEndlist = new int[size];
         int segments = 0;
         boolean pendingExtinf = false;
         boolean endlistSeen = false;
-        for (String line : lines) {
+        boolean seenSegment = false;
+        for (int i = 0; i < size; i++) {
+            String line = lines.get(i);
+            segmentBefore[i] = seenSegment;
             if (line.length() == 0 || isRemoved(line)) return false;
             if (line.equals(TAG_ENDLIST)) {
                 if (pendingExtinf) return false;
@@ -503,39 +540,39 @@ public class M3U8 {
                 if (endlistSeen || !pendingExtinf) return false;
                 pendingExtinf = false;
                 segments++;
+                seenSegment = true;
             }
         }
         if (segments == 0 || pendingExtinf) return false;
 
-        for (int i = 0; i < lines.size(); i++) {
+        int segmentIndex = size;
+        int keyOrEndlistIndex = size;
+        boolean survivingAfter = false;
+        for (int i = size - 1; i >= 0; i--) {
+            segmentAfter[i] = survivingAfter;
+            nextSegment[i] = segmentIndex;
+            nextKeyOrEndlist[i] = keyOrEndlistIndex;
             String line = lines.get(i);
-            if (line.startsWith(TAG_KEY) && !keyHasSurvivingSegment(lines, i)) return false;
+            if (line.equals(TAG_ENDLIST)) {
+                survivingAfter = false;
+                keyOrEndlistIndex = i;
+            } else if (line.startsWith(TAG_KEY)) {
+                keyOrEndlistIndex = i;
+            } else if (line.charAt(0) != '#') {
+                survivingAfter = true;
+                segmentIndex = i;
+            }
+        }
+        for (int i = 0; i < size; i++) {
+            String line = lines.get(i);
+            if (line.startsWith(TAG_KEY) && nextSegment[i] >= nextKeyOrEndlist[i]) return false;
             if (line.equals(TAG_DISCONTINUITY)) {
-                if (!hasSurvivingSegmentBefore(lines.toArray(new String[0]), i)) return false;
-                String next = i + 1 < lines.size() ? lines.get(i + 1) : null;
+                if (!segmentBefore[i] || !segmentAfter[i]) return false;
+                String next = i + 1 < size ? lines.get(i + 1) : null;
                 if (next == null || next.equals(TAG_DISCONTINUITY) || next.equals(TAG_ENDLIST)) return false;
-                if (!hasSurvivingSegmentAfter(lines, i)) return false;
             }
         }
         return true;
-    }
-
-    private static boolean keyHasSurvivingSegment(List<String> lines, int keyIndex) {
-        for (int i = keyIndex + 1; i < lines.size(); i++) {
-            String line = lines.get(i);
-            if (line.startsWith(TAG_KEY) || line.equals(TAG_ENDLIST)) return false;
-            if (line.charAt(0) != '#') return true;
-        }
-        return false;
-    }
-
-    private static boolean hasSurvivingSegmentAfter(List<String> lines, int from) {
-        for (int i = from + 1; i < lines.size(); i++) {
-            String line = lines.get(i);
-            if (line.equals(TAG_ENDLIST)) return false;
-            if (line.charAt(0) != '#') return true;
-        }
-        return false;
     }
 
     private static boolean isSegmentLine(String line) {
@@ -591,22 +628,52 @@ public class M3U8 {
         return joinLines(lines, lineSplit);
     }
 
+    public interface SegmentMapper {
+        /** Maps an already-resolved upstream media URL to an opaque local URL. */
+        String map(String upstreamUrl);
+    }
+
     public static String proxySegments(String proxyBase, String m3u8Content) {
+        return proxySegments(m3u8Content, url -> proxyUrl(proxyBase, url));
+    }
+
+    public static String proxySegments(String m3u8Content, SegmentMapper mapper) {
         if (m3u8Content == null || m3u8Content.length() == 0) return m3u8Content;
+        if (mapper == null) throw new IllegalArgumentException("mapper == null");
         String lineSplit = isUniformCrlf(m3u8Content) ? "\r\n" : "\n";
         String[] lines = normalizeLineEndings(m3u8Content).split("\\n", -1);
-        for (int i = 0; i < lines.length; i++) lines[i] = proxyLine(proxyBase, lines[i]);
+        for (int i = 0; i < lines.length; i++) lines[i] = proxyLine(mapper, lines[i]);
         return joinLines(lines, lineSplit);
     }
 
-    private static String proxyLine(String proxyBase, String line) {
+    /**
+     * P1 single-pass equivalent of resolveAll(base, content) followed by proxySegments(..., mapper).
+     * Public two-pass APIs remain unchanged for compatibility and differential testing.
+     */
+    public static String resolveAndProxySegments(String base, String m3u8Content, SegmentMapper mapper) {
+        if (m3u8Content == null || m3u8Content.length() == 0) return m3u8Content;
+        if (mapper == null) throw new IllegalArgumentException("mapper == null");
+        String lineSplit = isUniformCrlf(m3u8Content) ? "\r\n" : "\n";
+        String[] lines = normalizeLineEndings(m3u8Content).split("\\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (base != null && base.length() > 0 && shouldResolve(line)) line = resolve(base, line);
+            lines[i] = proxyLine(mapper, line);
+        }
+        return joinLines(lines, lineSplit);
+    }
+
+    private static String proxyLine(SegmentMapper mapper, String line) {
         if (line.startsWith("#")) {
             Matcher matcher = REGEX_URI.matcher(line);
             String value = matcher.find() ? matcher.group(1) : null;
             if (value == null || !isProxyableMedia(value)) return line;
-            return line.replace(value, proxyUrl(proxyBase, value));
+            String mapped = mapper.map(value);
+            return mapped == null || mapped.length() == 0 ? line : line.replace(value, mapped);
         }
-        return isProxyableMedia(line) ? proxyUrl(proxyBase, line) : line;
+        if (!isProxyableMedia(line)) return line;
+        String mapped = mapper.map(line);
+        return mapped == null || mapped.length() == 0 ? line : mapped;
     }
 
     private static boolean isProxyableMedia(String url) {

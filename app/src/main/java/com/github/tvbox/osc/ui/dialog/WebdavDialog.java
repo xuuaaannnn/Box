@@ -56,7 +56,9 @@ public class WebdavDialog extends BaseDialog {
                 initSavedData(etInitPath, config, "initPath");
                 initSavedData(etUsername, config, "username");
                 initSavedData(etPassword, config, "password");
-            }catch (Exception ex) { }
+            }catch (Exception ex) {
+                // Invalid saved optional JSON leaves the edit fields at their existing defaults.
+            }
         }
         findViewById(R.id.btnConfirm).setOnClickListener(new View.OnClickListener() {
             @Override

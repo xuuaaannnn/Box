@@ -53,6 +53,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private int errorCode = -100;
     private String path;
     private Map<String, String> headers;
+    private String proxyHost;
+    private int proxyPort = -1;
     private long lastTotalRxBytes = 0;
     private long lastTimeStamp = 0;
 
@@ -96,7 +98,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         setOptions();
 
         mMediaPlayer.addListener(this);
-        mMediaSourceHelper.clearSocksProxy();
+        proxyHost = null;
+        proxyPort = -1;
     }
 
     public DefaultTrackSelector getTrackSelector() {
@@ -107,7 +110,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void setDataSource(String path, Map<String, String> headers) {
         this.path = path;
         this.headers = headers;
-        mMediaSource = mMediaSourceHelper.getMediaSource(path, headers);
+        mMediaSource = mMediaSourceHelper.getMediaSource(path, headers, false, -1, proxyHost, proxyPort);
         errorCode = -1;
     }
 
@@ -296,7 +299,6 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
                 mPlayerEventListener.onPrepared();
-                mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
                 mIsPreparing = false;
             }
             return;
@@ -349,7 +351,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
             return;
         }
         try {
-            mMediaSourceHelper.setSocksProxy(ps[0], Integer.parseInt(ps[1]));
+            proxyHost = ps[0];
+            proxyPort = Integer.parseInt(ps[1]);
             retriedTimes++;
             setDataSource(path, headers);
             prepareAsync();
@@ -359,6 +362,14 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                 mPlayerEventListener.onError(error.errorCode, PlayerHelper.getRootCauseMessage(error));
             }
             return;
+        }
+    }
+
+    @Override
+    public void onRenderedFirstFrame() {
+        if (mPlayerEventListener != null) {
+            mIsPreparing = false;
+            mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
         }
     }
 

@@ -3,7 +3,9 @@ package com.github.tvbox.osc.util.js;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 
+import com.github.tvbox.osc.core.resource.JsResourceLifecycle;
 import com.github.tvbox.osc.server.ControlManager;
+import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.js.rsa.RSAEncrypt;
 import com.whl.quickjs.wrapper.ContextSetter;
 import com.whl.quickjs.wrapper.Function;
@@ -21,6 +23,8 @@ import java.net.URLEncoder;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -30,6 +34,8 @@ public class Global {
     private QuickJSContext runtime;
     public ExecutorService executor;
     private final Timer timer;
+    private final JsResourceLifecycle lifecycle = new JsResourceLifecycle();
+    private final AtomicBoolean closeStarted = new AtomicBoolean();
 
     public Global(ExecutorService executor) {
         this.executor = executor;
@@ -272,53 +278,131 @@ public class Global {
     }
 
     private JSObject req(String url, JSObject options) {
+        if (lifecycle.isClosed()) return Connect.error(runtime);
+        Call call = null;
         try {
             Req req = Req.objectFrom(options.toJsonObject().toString());
-            Response res = Connect.to(url, req).execute();
-            return Connect.success(runtime, req, res);
+            call = Connect.to(url, req);
+            if (!lifecycle.register(call)) {
+                call.cancel();
+                return Connect.error(runtime);
+            }
+            try (Response res = call.execute()) {
+                return Connect.success(runtime, req, res);
+            }
         } catch (Exception e) {
             return Connect.error(runtime);
+        } finally {
+            if (call != null) lifecycle.finished(call);
         }
     }
 
     @Keep
     @Function
     public JSObject _http(String url, JSObject options) {
+        if (lifecycle.isClosed()) return null;
         JSFunction complete = options.getJSFunction("complete");
         if (complete == null) return req(url, options);
         Req req = Req.objectFrom(options.toJsonObject().toString());
-        Connect.to(url, req).enqueue(getCallback(complete, req));
+        Call call = Connect.to(url, req);
+        if (!lifecycle.register(call)) {
+            call.cancel();
+            return null;
+        }
+        try {
+            call.enqueue(getCallback(complete, req));
+        } catch (RuntimeException enqueueError) {
+            lifecycle.finished(call);
+            call.cancel();
+            throw enqueueError;
+        }
         return null;
     }
 
     @Keep
     @Function
     public void setTimeout(JSFunction func, Integer delay) {
+        if (delay == null || delay < 0 || lifecycle.isClosed()) return;
         func.hold();
-        timer.schedule(new TimerTask() {
-            @Override
-            public void run() {
-                if (!executor.isShutdown()) executor.submit(() -> {func.call();});
-            }
-        }, delay);
+        try {
+            timer.schedule(new TimerTask() {
+                @Override
+                public void run() {
+                    if (lifecycle.isClosed()) return;
+                    try {
+                        executor.submit(() -> {
+                            if (lifecycle.isClosed()) return;
+                            try {
+                                func.call();
+                            } finally {
+                                func.release();
+                            }
+                        });
+                    } catch (RejectedExecutionException rejected) {
+                        // Close owns the runtime; a timer must never create a fallback JS thread.
+                    }
+                }
+            }, delay);
+        } catch (IllegalStateException timerClosed) {
+            func.release();
+        }
     }
 
     private Callback getCallback(JSFunction complete, Req req) {
         return new Callback() {
             @Override
             public void onResponse(@NonNull Call call, @NonNull Response res) {
-                executor.submit(() -> {
-                    complete.call(Connect.success(runtime, req, res));
-                });
+                lifecycle.finished(call);
+                if (lifecycle.isClosed()) {
+                    res.close();
+                    return;
+                }
+                try {
+                    executor.submit(() -> {
+                        try (Response owned = res) {
+                            if (!lifecycle.isClosed()) complete.call(Connect.success(runtime, req, res));
+                        }
+                    });
+                } catch (RejectedExecutionException rejected) {
+                    res.close();
+                }
             }
 
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                executor.submit(() -> {
-                    complete.call(Connect.error(runtime));
-                });
+                lifecycle.finished(call);
+                if (lifecycle.isClosed()) return;
+                try {
+                    executor.submit(() -> {
+                        if (!lifecycle.isClosed()) complete.call(Connect.error(runtime));
+                    });
+                } catch (RejectedExecutionException rejected) {
+                    // Executor closure is the terminal path; no late runtime access is allowed.
+                }
             }
         };
+    }
+
+    public void cancelRequests() {
+        for (Object value : lifecycle.callsSnapshot()) ((Call) value).cancel();
+    }
+
+    /** Idempotent close; the QuickJS executor performs all timer/executor/runtime destruction. */
+    public void close() {
+        JsResourceLifecycle.ClosePlan plan = lifecycle.close();
+        if (!closeStarted.compareAndSet(false, true)) return;
+        try {
+            executor.execute(() -> {
+                for (Object value : plan.calls()) ((Call) value).cancel();
+                JsResourceLifecycle.closeOnOwningThread(timer, executor, () -> {
+                    if (runtime != null) runtime.destroy();
+                });
+            });
+        } catch (RejectedExecutionException rejected) {
+            for (Object value : plan.calls()) ((Call) value).cancel();
+            timer.cancel();
+            LOG.e(new IllegalStateException("QuickJS executor stopped before ordered close", rejected));
+        }
     }
     @Keep
     // 声明用于依赖注入的 QuickJSContext

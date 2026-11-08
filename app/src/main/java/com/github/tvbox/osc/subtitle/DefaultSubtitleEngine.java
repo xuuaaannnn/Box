@@ -9,10 +9,12 @@ import android.util.Log;
 
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.cache.CacheManager;
+import com.github.tvbox.osc.core.playback.SubtitleCacheWriter;
+import com.github.tvbox.osc.core.playback.SubtitleLoadGuard;
 import com.github.tvbox.osc.player.EXOmPlayer;
 import com.github.tvbox.osc.subtitle.model.Subtitle;
 import com.github.tvbox.osc.subtitle.model.Time;
-import com.github.tvbox.osc.util.FileUtils;
+import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.SubtitleHelper;
 
@@ -20,6 +22,8 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import static com.lzy.okgo.utils.HttpUtils.runOnUiThread;
@@ -43,6 +47,11 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
     private AbstractPlayer mMediaPlayer;
     private OnSubtitlePreparedListener mOnSubtitlePreparedListener;
     private OnSubtitleChangeListener mOnSubtitleChangeListener;
+    private final SubtitleLoadGuard loadGuard = new SubtitleLoadGuard();
+    private final Object cacheExecutorLock = new Object();
+    private ExecutorService cacheExecutor;
+    private String playbackGeneration = "";
+    private String playSubtitleCacheKey;
 
     public DefaultSubtitleEngine() {
 
@@ -61,50 +70,87 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
             Log.w(TAG, "loadSubtitleFromRemote: path is null.");
             return;
         }
-
+        final SubtitleLoadGuard.Token token = loadGuard.begin(playbackGeneration, playSubtitleCacheKey, path);
         SubtitleLoader.loadSubtitle(path, new SubtitleLoader.Callback() {
             @Override
-            public void onSuccess(final SubtitleLoadSuccessResult subtitleLoadSuccessResult) {
-                if (subtitleLoadSuccessResult == null) {
-                    Log.d(TAG, "onSuccess: subtitleLoadSuccessResult is null.");
+            public void onSuccess(final SubtitleLoadSuccessResult result) {
+                if (!loadGuard.isActive(token)) return;
+                if (result == null || result.timedTextObject == null || result.timedTextObject.captions == null) {
+                    Log.d(TAG, "onSuccess: empty subtitle result");
                     return;
                 }
-                if (subtitleLoadSuccessResult.timedTextObject == null) {
-                    Log.d(TAG, "onSuccess: timedTextObject is null.");
-                    return;
-                }
-                final TreeMap<Integer, Subtitle> captions = subtitleLoadSuccessResult.timedTextObject.captions;
-                if (captions == null) {
-                    Log.d(TAG, "onSuccess: captions is null.");
-                    return;
-                }
-                mSubtitles = new ArrayList<>(captions.values());
+                final TreeMap<Integer, Subtitle> captions = result.timedTextObject.captions;
+                List<Subtitle> loaded = new ArrayList<>(captions.values());
+                if (!loadGuard.isActive(token)) return;
+                mSubtitles = loaded;
                 setSubtitleDelay(SubtitleHelper.getTimeDelay());
+                if (!loadGuard.isActive(token)) return;
                 notifyPrepared();
-
-                String subtitlePath = subtitleLoadSuccessResult.subtitlePath;
-                if (subtitlePath.startsWith("http://") || subtitlePath.startsWith("https://")) {
-                    String subtitleFileCacheDir = App.getInstance().getCacheDir().getAbsolutePath() + "/zimu/";
-                    File cacheDir = new File(subtitleFileCacheDir);
-                    if (!cacheDir.exists()) {
-                        cacheDir.mkdirs();
-                    }
-                    String subtitleFile = subtitleFileCacheDir + subtitleLoadSuccessResult.fileName;
-                    File cacheSubtitleFile = new File(subtitleFile);
-                    boolean writeResult = FileUtils.writeSimple(subtitleLoadSuccessResult.content.getBytes(), cacheSubtitleFile);
-                    if (writeResult && playSubtitleCacheKey != null) {
-                        CacheManager.save(MD5.string2MD5(getPlaySubtitleCacheKey()), subtitleFile);
-                    }
-                } else {
-                    CacheManager.save(MD5.string2MD5(getPlaySubtitleCacheKey()), path);
-                }
+                persistSubtitle(token, result);
             }
 
             @Override
             public void onError(final Exception exception) {
-                Log.e(TAG, "onError: " + exception.getMessage());
+                if (loadGuard.isActive(token)) {
+                    Log.e(TAG, "subtitle load failed: " + exception.getClass().getSimpleName());
+                }
             }
         });
+    }
+
+    private void persistSubtitle(final SubtitleLoadGuard.Token token,
+                                 final SubtitleLoadSuccessResult result) {
+        ExecutorService executor;
+        synchronized (cacheExecutorLock) {
+            if (cacheExecutor == null) cacheExecutor = AppExecutors.newSingle("subtitle-cache");
+            executor = cacheExecutor;
+        }
+        try {
+            executor.execute(new Runnable() {
+                @Override public void run() {
+                    if (!loadGuard.isActive(token)) return;
+                    String loadedPath = result.subtitlePath == null ? token.path() : result.subtitlePath;
+                    if (loadedPath.startsWith("http://") || loadedPath.startsWith("https://")) {
+                        persistRemoteSubtitle(token, result);
+                    } else if (token.cacheKey() != null) {
+                        try {
+                            loadGuard.publishIfActive(token, () ->
+                                    CacheManager.save(MD5.string2MD5(token.cacheKey()), token.path()));
+                        } catch (java.io.IOException error) {
+                            Log.e(TAG, "subtitle cache reference failed: " + error.getClass().getSimpleName());
+                        }
+                    }
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            if (loadGuard.isActive(token)) Log.e(TAG, "subtitle cache writer rejected");
+        }
+    }
+
+    private void persistRemoteSubtitle(SubtitleLoadGuard.Token token, SubtitleLoadSuccessResult result) {
+        if (result.content == null) {
+            Log.e(TAG, "empty subtitle cache content");
+            return;
+        }
+        File cacheDir = new File(App.getInstance().getCacheDir(), "zimu");
+        String fileName = result.fileName == null || result.fileName.length() == 0
+                ? "subtitle-" + token.loadId() : new File(result.fileName).getName();
+        File target = new File(cacheDir, fileName);
+        try {
+            boolean published = SubtitleCacheWriter.write(target, token.loadId(), result.content.getBytes(),
+                    loadGuard.publisher(token));
+            if (published && token.cacheKey() != null) {
+                loadGuard.publishIfActive(token, () ->
+                        CacheManager.save(MD5.string2MD5(token.cacheKey()), target.getAbsolutePath()));
+            }
+        } catch (java.io.IOException error) {
+            Log.e(TAG, "subtitle cache write failed: " + error.getClass().getSimpleName());
+        }
+    }
+
+    public void setPlaybackGeneration(String generation) {
+        playbackGeneration = generation == null ? "" : generation;
+        loadGuard.invalidate();
     }
 
     @Override
@@ -135,9 +181,9 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
         mSubtitles = thisSubtitles;
     }
 
-    private static String playSubtitleCacheKey;
     public void setPlaySubtitleCacheKey(String cacheKey) {
         playSubtitleCacheKey = cacheKey;
+        loadGuard.invalidate();
     }
 
     public String getPlaySubtitleCacheKey() {
@@ -146,6 +192,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
 
     @Override
     public void reset() {
+        loadGuard.invalidate();
         stop();
         mSubtitles = null;
         mUIRenderTask = null;
@@ -189,9 +236,15 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
     @Override
     public void destroy() {
         Log.d(TAG, "destroy: ");
+        loadGuard.invalidate();
         stopWorkThread();
         reset();
-
+        synchronized (cacheExecutorLock) {
+            if (cacheExecutor != null) {
+                cacheExecutor.shutdownNow();
+                cacheExecutor = null;
+            }
+        }
     }
 
     private void initWorkThread() {
@@ -235,7 +288,8 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
                         mWorkHandler.sendEmptyMessageDelayed(MSG_REFRESH, delay);
                     }
                 } catch (Exception e) {
-                    // ignored
+                    // Best-effort UI refresh: a detached player/view must not kill the worker loop.
+                    Log.d(TAG, "subtitle refresh skipped: " + e.getClass().getSimpleName());
                 }
                 return true;
             }

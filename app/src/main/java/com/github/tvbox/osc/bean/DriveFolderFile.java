@@ -119,7 +119,9 @@ public class DriveFolderFile {
                 byte[] data = (config.get("username").getAsString() + ":" + config.get("password").getAsString()).getBytes("UTF-8");
                 return Base64.encodeToString(data, Base64.NO_WRAP);
             }
-        }catch (Exception ex) {}
+        }catch (Exception ex) {
+            // Missing/malformed optional credentials return null; never log credential material.
+        }
         return null;
     }
 }
