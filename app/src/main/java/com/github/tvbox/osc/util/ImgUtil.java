@@ -125,13 +125,29 @@ public class ImgUtil {
         load(url, view, roundingRadius,0,0);
     }
 
+    /** The visible detail poster is not a background-list request during playback. */
+    public static void loadDetail(String url, ImageView view, int roundingRadius) {
+        loadInternal(url, view, roundingRadius, 0, 0, true);
+    }
+
     public static void load(String url, ImageView view, int roundingRadius, int newWidth, int newHeight) {
+        loadInternal(url, view, roundingRadius, newWidth, newHeight, false);
+    }
+
+    private static void loadInternal(String url, ImageView view, int roundingRadius, int newWidth,
+                                     int newHeight, boolean detailPoster) {
         view.setScaleType(ImageView.ScaleType.CENTER);
         if (TextUtils.isEmpty(url)) {
             view.setImageResource(R.drawable.img_loading_placeholder);
         } else {
             String imageKey = getImageKey(url);
             if (isFailedImageBlocked(imageKey)) {
+                view.setImageResource(R.drawable.img_loading_placeholder);
+                return;
+            }
+            // Background RecyclerViews stay dormant; the visible detail poster uses its own
+            // Activity RequestManager and remains eligible for memory/disk cache and network.
+            if (PlaybackResourceGuard.isExclusive() && !detailPoster) {
                 view.setImageResource(R.drawable.img_loading_placeholder);
                 return;
             }
@@ -151,7 +167,7 @@ public class ImgUtil {
                 return;
             }
 
-            Glide.with(App.getInstance())
+            Glide.with(detailPoster ? view.getContext() : App.getInstance())
                 .asBitmap()
                 .load(imageUrl)
                 .error(R.drawable.img_loading_placeholder)
