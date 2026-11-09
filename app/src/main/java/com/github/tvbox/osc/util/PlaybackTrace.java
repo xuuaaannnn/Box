@@ -6,6 +6,7 @@ import android.util.Log;
 
 import com.github.tvbox.osc.BuildConfig;
 import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.core.playback.PlaybackSessionIds;
 import com.github.tvbox.osc.core.playback.PlaybackTriggerTimeline;
 
 import java.io.File;
@@ -56,7 +57,7 @@ public final class PlaybackTrace {
     }
 
     private static String newSessionId() {
-        return String.format(Locale.US, "%d-%d", SystemClock.elapsedRealtime(), NEXT_ID.getAndIncrement());
+        return PlaybackSessionIds.create(SystemClock.elapsedRealtime(), NEXT_ID.getAndIncrement());
     }
 
     public static void event(String sessionId, String event) {
