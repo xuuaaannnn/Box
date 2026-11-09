@@ -12,18 +12,15 @@ import java.util.concurrent.Executor;
 public class AppTaskExecutor extends TaskExecutor {
 
     private TaskExecutor mDelegate;
-    private final TaskExecutor mDefaultTaskExecutor;
+    private final DefaultTaskExecutor mDefaultTaskExecutor;
 
-    private static AppTaskExecutor sInstance;
+    private static final class Holder {
+        private static final AppTaskExecutor INSTANCE = new AppTaskExecutor();
+    }
 
     @NonNull
     public static TaskExecutor getInstance() {
-        if (sInstance == null) {
-            synchronized (AppTaskExecutor.class) {
-                sInstance = new AppTaskExecutor();
-            }
-        }
-        return sInstance;
+        return Holder.INSTANCE;
     }
 
     private AppTaskExecutor() {

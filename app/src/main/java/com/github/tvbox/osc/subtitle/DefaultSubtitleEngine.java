@@ -43,7 +43,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
     private Handler mWorkHandler;
     @Nullable
     private List<Subtitle> mSubtitles;
-    private UIRenderTask mUIRenderTask;
+    private volatile UIRenderTask mUIRenderTask;
     private AbstractPlayer mMediaPlayer;
     private OnSubtitlePreparedListener mOnSubtitlePreparedListener;
     private OnSubtitleChangeListener mOnSubtitleChangeListener;
@@ -52,6 +52,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
     private ExecutorService cacheExecutor;
     private String playbackGeneration = "";
     private String playSubtitleCacheKey;
+    private SubtitleLoader.LoadHandle loadHandle;
 
     public DefaultSubtitleEngine() {
 
@@ -71,7 +72,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
             return;
         }
         final SubtitleLoadGuard.Token token = loadGuard.begin(playbackGeneration, playSubtitleCacheKey, path);
-        SubtitleLoader.loadSubtitle(path, new SubtitleLoader.Callback() {
+        loadHandle = SubtitleLoader.loadSubtitle(path, new SubtitleLoader.Callback() {
             @Override
             public void onSuccess(final SubtitleLoadSuccessResult result) {
                 if (!loadGuard.isActive(token)) return;
@@ -193,6 +194,10 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
     @Override
     public void reset() {
         loadGuard.invalidate();
+        if (loadHandle != null) {
+            loadHandle.cancel();
+            loadHandle = null;
+        }
         stop();
         mSubtitles = null;
         mUIRenderTask = null;
@@ -308,10 +313,13 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
     }
 
     private void notifyRefreshUI(final Subtitle subtitle) {
-        if (mUIRenderTask == null) {
-            mUIRenderTask = new UIRenderTask(mOnSubtitleChangeListener);
+        UIRenderTask task = mUIRenderTask;
+        if (task == null) {
+            task = new UIRenderTask(mOnSubtitleChangeListener,
+                    candidate -> mUIRenderTask == candidate);
+            mUIRenderTask = task;
         }
-        mUIRenderTask.execute(subtitle);
+        task.execute(subtitle);
     }
 
     private void notifyPrepared() {

@@ -13,7 +13,7 @@ import com.github.tvbox.osc.subtitle.model.TimedTextObject;
 import com.github.tvbox.osc.subtitle.runtime.AppTaskExecutor;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.UnicodeReader;
-import com.lzy.okgo.OkGo;
+import com.github.tvbox.osc.util.OkGoHelper;
 
 import org.apache.commons.io.input.ReaderInputStream;
 import org.mozilla.universalchardet.UniversalDetector;
@@ -26,6 +26,9 @@ import java.io.Reader;
 import java.net.URLDecoder;
 import java.nio.charset.Charset;
 
+import okhttp3.Call;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
 import okhttp3.Response;
 
 /**
@@ -39,77 +42,108 @@ public class SubtitleLoader {
         throw new AssertionError("No instance for you.");
     }
 
-    public static void loadSubtitle(final String path, final Callback callback) {
-        if (TextUtils.isEmpty(path)) {
-            return;
-        }
-        if (path.startsWith("http://")
-                || path.startsWith("https://")) {
-            loadFromRemoteAsync(path, callback);
+    public static LoadHandle loadSubtitle(final String path, final Callback callback) {
+        LoadHandle handle = new LoadHandle();
+        if (TextUtils.isEmpty(path)) return handle;
+        if (path.startsWith("http://") || path.startsWith("https://")) {
+            loadFromRemoteAsync(path, callback, handle);
         } else {
-            loadFromLocalAsync(path, callback);
+            loadFromLocalAsync(path, callback, handle);
+        }
+        return handle;
+    }
+
+    /** Per-engine cancellation; the process-wide subtitle executor is deliberately left running. */
+    public static final class LoadHandle {
+        private Call call;
+        private boolean cancelled;
+
+        public void cancel() {
+            Call current;
+            synchronized (this) {
+                if (cancelled) return;
+                cancelled = true;
+                current = call;
+            }
+            if (current != null) current.cancel();
+        }
+
+        public synchronized boolean isCancelled() {
+            return cancelled;
+        }
+
+        boolean attach(Call newCall) {
+            synchronized (this) {
+                if (cancelled) return false;
+                call = newCall;
+                return true;
+            }
+        }
+
+        synchronized void finished(Call finishedCall) {
+            if (call == finishedCall) call = null;
         }
     }
 
     private static void loadFromRemoteAsync(final String remoteSubtitlePath,
-                                            final Callback callback) {
+                                            final Callback callback, final LoadHandle handle) {
         AppTaskExecutor.deskIO().execute(new Runnable() {
             @Override
             public void run() {
+                if (handle.isCancelled()) return;
                 try {
-                    final SubtitleLoadSuccessResult subtitleLoadSuccessResult = loadFromRemote(remoteSubtitlePath);
-                    if (callback != null) {
+                    final SubtitleLoadSuccessResult result = loadFromRemote(remoteSubtitlePath, handle);
+                    if (callback != null && !handle.isCancelled()) {
                         AppTaskExecutor.mainThread().execute(new Runnable() {
                             @Override
                             public void run() {
-                                callback.onSuccess(subtitleLoadSuccessResult);
+                                if (!handle.isCancelled()) callback.onSuccess(result);
                             }
                         });
                     }
-
                 } catch (final Exception e) {
+                    if (handle.isCancelled()) return;
                     e.printStackTrace();
                     if (callback != null) {
                         AppTaskExecutor.mainThread().execute(new Runnable() {
                             @Override
                             public void run() {
-                                callback.onError(e);
+                                if (!handle.isCancelled()) callback.onError(e);
                             }
                         });
                     }
-
                 }
             }
         });
     }
 
     private static void loadFromLocalAsync(final String localSubtitlePath,
-                                           final Callback callback) {
+                                           final Callback callback, final LoadHandle handle) {
         AppTaskExecutor.deskIO().execute(new Runnable() {
             @Override
             public void run() {
+                if (handle.isCancelled()) return;
                 try {
-                    final SubtitleLoadSuccessResult subtitleLoadSuccessResult = loadFromLocal(localSubtitlePath);
-                    if (callback != null) {
+                    final SubtitleLoadSuccessResult result = loadFromLocal(localSubtitlePath);
+                    if (callback != null && !handle.isCancelled()) {
                         AppTaskExecutor.mainThread().execute(new Runnable() {
                             @Override
                             public void run() {
-                                callback.onSuccess(subtitleLoadSuccessResult);
+                                if (!handle.isCancelled()) callback.onSuccess(result);
                             }
                         });
                     }
-
                 } catch (final Exception e) {
+                    if (handle.isCancelled()) return;
                     e.printStackTrace();
                     if (callback != null) {
                         AppTaskExecutor.mainThread().execute(new Runnable() {
                             @Override
                             public void run() {
-                                callback.onError(e);
+                                if (!handle.isCancelled()) callback.onError(e);
                             }
                         });
                     }
-
                 }
             }
         });
@@ -122,7 +156,7 @@ public class SubtitleLoader {
         try {
             if (path.startsWith("http://")
                     || path.startsWith("https://")) {
-                return loadFromRemote(path);
+                return loadFromRemote(path, new LoadHandle());
             } else {
                 return loadFromLocal(path);
             }
@@ -132,7 +166,7 @@ public class SubtitleLoader {
         return null;
     }
 
-    private static SubtitleLoadSuccessResult loadFromRemote(final String remoteSubtitlePath)
+    private static SubtitleLoadSuccessResult loadFromRemote(final String remoteSubtitlePath, LoadHandle handle)
             throws IOException, FatalParsingException, Exception {
         // Remote subtitle URLs can carry signatures/cookies; never persist the full URL in logs.
         Log.d(TAG, "parseRemote: remote subtitle");
@@ -143,11 +177,20 @@ public class SubtitleLoader {
             referer = "https://secure.assrt.net/";
         }
         String ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.54 Safari/537.36";
-        Response response = OkGo.<String>get(remoteSubtitlePath.split("#")[0])
-                .headers("Referer", referer)
-                .headers("User-Agent", ua)
-                .execute();
-        try {
+        OkHttpClient client = OkGoHelper.getDefaultClient();
+        if (client == null) client = OkGoHelper.newSharedBuilder().build();
+        Request request = new Request.Builder()
+                .url(remoteSubtitlePath.split("#")[0])
+                .header("Referer", referer)
+                .header("User-Agent", ua)
+                .build();
+        Call call = client.newCall(request);
+        if (!handle.attach(call)) {
+            call.cancel();
+            throw new IOException("subtitle load cancelled");
+        }
+        try (Response response = call.execute()) {
+        if (handle.isCancelled()) throw new IOException("subtitle load cancelled");
         if (response.body() == null) throw new IOException("empty subtitle response");
         byte[] bytes = response.body().bytes();
         UniversalDetector detector = new UniversalDetector(null);
@@ -188,7 +231,7 @@ public class SubtitleLoader {
         subtitleLoadSuccessResult.subtitlePath = remoteSubtitlePath;
         return subtitleLoadSuccessResult;
         } finally {
-            response.close();
+            handle.finished(call);
         }
     }
 
