@@ -16,12 +16,10 @@ import com.blankj.utilcode.util.GsonUtils;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.github.tvbox.osc.R;
-import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseLazyFragment;
 import com.github.tvbox.osc.bean.AbsXml;
 import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.MovieSort;
-import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
 import com.github.tvbox.osc.ui.activity.FastSearchActivity;
@@ -34,7 +32,7 @@ import com.github.tvbox.osc.util.ImgUtil;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.HawkConfig;
-import com.github.tvbox.osc.viewmodel.SourceViewModel;
+import com.github.tvbox.osc.viewmodel.DoubanHomeViewModel;
 import com.orhanobut.hawk.Hawk;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7GridLayoutManager;
@@ -56,7 +54,7 @@ import java.util.Stack;
 public class GridFragment extends BaseLazyFragment {
     private MovieSort.SortData sortData = null;
     private TvRecyclerView mGridView;
-    private SourceViewModel sourceViewModel;
+    private DoubanHomeViewModel doubanViewModel;
     private GridFilterDialog gridFilterDialog;
     private GridAdapter gridAdapter;
     private int page = 1;
@@ -188,7 +186,8 @@ public class GridFragment extends BaseLazyFragment {
             mGridView.setVisibility(View.VISIBLE);
         }
         mGridView.setHasFixedSize(true);
-        style=ImgUtil.initStyle();
+        // Douban posters use the standard portrait card, independent of any source style.
+        style = null;
         gridAdapter = new GridAdapter(isFolederMode(), style);
         this.page = 1;
         this.maxPage = 1;
@@ -216,7 +215,7 @@ public class GridFragment extends BaseLazyFragment {
             @Override
             public void onLoadMoreRequested() {
                 gridAdapter.setEnableLoadMore(true);
-                sourceViewModel.getList(sortData, page);
+                doubanViewModel.getList(sortData, page);
             }
         }, mGridView);
         mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
@@ -296,11 +295,11 @@ public class GridFragment extends BaseLazyFragment {
     }
 
     private void initViewModel() {
-        if (sourceViewModel != null) {
+        if (doubanViewModel != null) {
             return;
         }
-        sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
-        sourceViewModel.listResult.observe(this, new Observer<AbsXml>() {
+        doubanViewModel = new ViewModelProvider(this).get(DoubanHomeViewModel.class);
+        doubanViewModel.listResult.observe(this, new Observer<AbsXml>() {
             @Override
             public void onChanged(AbsXml absXml) {
 //                if(mGridView != null) mGridView.requestFocus();
@@ -342,15 +341,11 @@ public class GridFragment extends BaseLazyFragment {
     }
 
     private void initData() {
-    	if (ApiConfig.get().getHomeSourceBean().getApi()==null) {
-            showEmpty();
-            return;
-        }
         showLoading();
         isLoad = false;
         scrollTop();
         toggleFilterStatus();
-        sourceViewModel.getList(sortData, page);
+        doubanViewModel.getList(sortData, page);
     }
 
     private void toggleFilterStatus() {

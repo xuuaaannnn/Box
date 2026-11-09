@@ -20,7 +20,6 @@ import com.github.tvbox.osc.ui.adapter.HomeHotVodAdapter;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.UA;
-import com.github.tvbox.osc.util.ImgUtil;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -54,21 +53,11 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     private LinearLayout tvCollect;
     private LinearLayout tvPush;
     public static HomeHotVodAdapter homeHotVodAdapter;
-    private List<Movie.Video> homeSourceRec;
     public static TvRecyclerView tvHotListForGrid;
     public static TvRecyclerView tvHotListForLine;
 
     public static UserFragment newInstance() {
         return new UserFragment();
-    }
-
-    public static UserFragment newInstance(List<Movie.Video> recVod) {
-        return new UserFragment().setArguments(recVod);
-    }
-
-    public UserFragment setArguments(List<Movie.Video> recVod) {
-        this.homeSourceRec = recVod;
-        return this;
     }
 
     @Override
@@ -108,7 +97,6 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     protected int getLayoutResID() {
         return R.layout.fragment_user;
     }
-    private ImgUtil.Style style;
     @Override
     protected void init() {
         EventBus.getDefault().register(this);
@@ -137,20 +125,9 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         tvHotListForGrid = findViewById(R.id.tvHotListForGrid);
         tvHotListForGrid.setHasFixedSize(true);
         int spanCount = 5;
-        if (Hawk.get(HawkConfig.HOME_REC, 0) == 1 && homeSourceRec!=null) {
-            style=ImgUtil.initStyle();
-        }
-        if(style!=null && Hawk.get(HawkConfig.HOME_REC, 0) == 1) {
-            spanCount=ImgUtil.spanCountByStyle(style,spanCount);
-        }
-        tvHotListForGrid.setLayoutManager(new V7GridLayoutManager(this.mContext, spanCount)); 
-        String tvRate="";
-        if(Hawk.get(HawkConfig.HOME_REC, 0) == 0){
-            tvRate="豆瓣热播";
-        }else if(Hawk.get(HawkConfig.HOME_REC, 0) == 1){
-          tvRate= homeSourceRec != null ? "站点推荐" : "豆瓣热播";
-        }
-        homeHotVodAdapter = new HomeHotVodAdapter(style,tvRate);
+        tvHotListForGrid.setLayoutManager(new V7GridLayoutManager(this.mContext, spanCount));
+        String tvRate = Hawk.get(HawkConfig.HOME_REC, 0) == 2 ? "观看历史" : "豆瓣热播";
+        homeHotVodAdapter = new HomeHotVodAdapter(null, tvRate);
         homeHotVodAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
             @Override
             public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
@@ -266,14 +243,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     }
 
     private void initHomeHotVod(HomeHotVodAdapter adapter) {
-        if (Hawk.get(HawkConfig.HOME_REC, 0) == 1) {
-            if (homeSourceRec != null) {
-                adapter.setNewData(homeSourceRec);
-            }
-            return;
-        } else if (Hawk.get(HawkConfig.HOME_REC, 0) == 2) {
-            return;
-        }
+        if (Hawk.get(HawkConfig.HOME_REC, 0) == 2) return;
         try {
             Calendar cal = Calendar.getInstance();
             int year = cal.get(Calendar.YEAR);
