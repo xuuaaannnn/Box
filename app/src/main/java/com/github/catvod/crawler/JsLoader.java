@@ -8,6 +8,7 @@ import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.MD5;
+import com.github.tvbox.osc.util.AppExecutors;
 
 import com.github.tvbox.osc.util.js.JsSpider;
 import com.lzy.okgo.OkGo;
@@ -18,7 +19,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 
 import dalvik.system.DexClassLoader;
 import okhttp3.Response;
@@ -26,29 +30,77 @@ import okhttp3.Response;
 public class JsLoader {
     private static final ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Class<?>> classes = new ConcurrentHashMap<>();
+    private static final ExecutorService CLOSE_QUEUE = AppExecutors.newSingle("spider-runtime-close");
+    private static boolean suspended;
+    private static String retainedSpiderKey = "";
     //当前的Js爬虫key
     private volatile String recentKey = "";
 
-    public static void destroy() {
-        for (Spider spider : spiders.values()){
-            try {
-                spider.cancelByTag();
-                spider.destroy();
-            } catch (RuntimeException closeError) {
-                LOG.e(closeError);
-            }
-        }
-        spiders.clear();
+    public static synchronized void destroy() {
+        retireExcept("");
         classes.clear();
+    }
+
+    public static synchronized void resume() {
+        suspended = false;
+        retainedSpiderKey = "";
     }
     public void clear() {
         destroy();
     }
 
     public static void stopAll() {
-        for (Spider spider : spiders.values()){
-            spider.cancelByTag();
+        for (Spider spider : spiders.values()) {
+            try {
+                spider.cancelByTag();
+            } catch (RuntimeException error) {
+                LOG.e(error);
+            }
         }
+    }
+
+    /** Keeps the active source alive; all other QuickJS runtimes are closed exactly once. */
+    public static synchronized void suspendExcept(String retainedKey) {
+        suspended = true;
+        retainedSpiderKey = retainedKey == null ? "" : retainedKey;
+        retireExcept(retainedSpiderKey);
+    }
+
+    /** Caller holds the class lock also used by getSpider, so retired work cannot recreate a runtime. */
+    private static void retireExcept(String retainedKey) {
+        List<Spider> retired = new ArrayList<>();
+        for (Map.Entry<String, Spider> entry : spiders.entrySet()) {
+            if (entry.getKey().equals(retainedKey)) continue;
+            Spider spider = entry.getValue();
+            if (spiders.remove(entry.getKey(), spider)) {
+                try {
+                    spider.cancelByTag();
+                } catch (RuntimeException error) {
+                    LOG.e(error);
+                }
+                retired.add(spider);
+            }
+        }
+        if (retired.isEmpty()) return;
+        try {
+            CLOSE_QUEUE.execute(() -> {
+                for (Spider spider : retired) {
+                    try {
+                        spider.destroy();
+                    } catch (RuntimeException error) {
+                        LOG.e(error);
+                    }
+                }
+            });
+        } catch (RuntimeException rejected) {
+            for (Spider spider : retired) {
+                try { spider.cancelByTag(); } catch (RuntimeException ignored) { }
+            }
+        }
+    }
+
+    public static int activeRuntimeCount() {
+        return spiders.size();
     }
 
     private boolean loadClassLoader(String jar, String key) {
@@ -121,6 +173,13 @@ public class JsLoader {
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
+        synchronized (JsLoader.class) {
+            if (suspended && !key.equals(retainedSpiderKey)) return new SpiderNull();
+            return getSpiderLocked(key, api, ext, jar);
+        }
+    }
+
+    private Spider getSpiderLocked(String key, String api, String ext, String jar) {
         if (spiders.containsKey(key)){
             Log.i("JSLoader", "echo-getSpider cached");
             return spiders.get(key);

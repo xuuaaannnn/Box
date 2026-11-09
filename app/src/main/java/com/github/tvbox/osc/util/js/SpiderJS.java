@@ -6,6 +6,7 @@ import com.github.catvod.crawler.Spider;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.MD5;
+import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.util.js.FunCall;
 import com.whl.quickjs.android.QuickJSLoader;
 import com.whl.quickjs.wrapper.Function;
@@ -27,6 +28,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SpiderJS extends Spider {
@@ -38,6 +41,7 @@ public class SpiderJS extends Spider {
     public QuickJSContext runtime;
     public ExecutorService executor;
     private Global global;
+    private volatile Thread ownerThread;
     private final AtomicBoolean destroyed = new AtomicBoolean();
 
     public SpiderJS(String key, String js, Class<?> cls) throws Exception {
@@ -49,22 +53,40 @@ public class SpiderJS extends Spider {
     
     public void destroy() {
         if (!destroyed.compareAndSet(false, true)) return;
+        cancelByTag();
+        Future<?> close;
         try {
-            submit(() -> {
-                if (global != null) {
-                    global.close();
-                } else {
+            close = submit(() -> {
+                if (global != null) global.closeOnOwningThread();
+                else {
                     executor.shutdown();
                     if (runtime != null) runtime.destroy();
                 }
             });
         } catch (RejectedExecutionException rejected) {
             LOG.e(new IllegalStateException("QuickJS executor stopped before destroy", rejected));
+            PlaybackTrace.event(null, "SPIDER_CLOSE", "type=SpiderJS state=rejected");
+            return;
+        }
+        if (Thread.currentThread() == ownerThread) return;
+        try {
+            close.get(3, TimeUnit.SECONDS);
+            PlaybackTrace.event(null, "SPIDER_CLOSE", "type=SpiderJS state=done");
+        } catch (TimeoutException timeout) {
+            // Never interrupt native QuickJS destruction; the owning thread remains responsible.
+            LOG.e(new IllegalStateException("QuickJS close timed out; native close stays on owning thread"));
+            PlaybackTrace.event(null, "SPIDER_CLOSE", "type=SpiderJS state=timeout");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            PlaybackTrace.event(null, "SPIDER_CLOSE", "type=SpiderJS state=interrupted");
+        } catch (Exception error) {
+            LOG.e(error);
+            PlaybackTrace.event(null, "SPIDER_CLOSE", "type=SpiderJS state=error");
         }
     }
     
-    private void submit(Runnable runnable) {
-        executor.submit(runnable);
+    private Future<?> submit(Runnable runnable) {
+        return executor.submit(runnable);
     }
 
     private <T> Future<T> submit(Callable<T> callable) {
@@ -72,11 +94,13 @@ public class SpiderJS extends Spider {
     }
 
     private Object call(String func, Object... args) throws Exception {
+        if (destroyed.get()) return "";
         return executor.submit(FunCall.call(jsObject, func, args)).get();
     }
 
     private void initjs(Class<?> cls) throws Exception {
         submit(() -> {
+            ownerThread = Thread.currentThread();
             if (runtime == null) this.runtime = QuickJSContext.create();
             runtime.setModuleLoader(new QuickJSContext.DefaultModuleLoader() {
                 @Override

@@ -7,6 +7,7 @@ import com.github.catvod.crawler.Spider;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.MD5;
+import com.github.tvbox.osc.util.PlaybackTrace;
 
 import com.whl.quickjs.wrapper.Function;
 import com.whl.quickjs.wrapper.JSArray;
@@ -34,6 +35,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 
@@ -47,6 +50,7 @@ public class JsSpider extends Spider {
     private final String api;
     private boolean cat;
     private Global global;
+    private volatile Thread ownerThread;
     private final AtomicBoolean destroyed = new AtomicBoolean();
 
     public JsSpider(String key, String api, Class<?> cls) throws Exception {
@@ -61,8 +65,8 @@ public class JsSpider extends Spider {
         if (current != null) current.cancelRequests();
     }
 
-    private void submit(Runnable runnable) {
-        executor.submit(runnable);
+    private Future<?> submit(Runnable runnable) {
+        return executor.submit(runnable);
     }
 
     private <T> Future<T> submit(Callable<T> callable) {
@@ -70,7 +74,7 @@ public class JsSpider extends Spider {
     }
 
     private Object call(String func, Object... args) {
-//        return executor.submit((FunCall.call(jsObject, func, args))).get();
+        if (destroyed.get()) return null;
         try {
             return submit(() -> Async.run(jsObject, func, args).get()).get();  // 等待 executor 线程完成 JS 调用
         } catch (InterruptedException | ExecutionException e) {
@@ -195,17 +199,35 @@ public class JsSpider extends Spider {
     @Override
     public void destroy() {
         if (!destroyed.compareAndSet(false, true)) return;
+        cancelByTag();
+        Future<?> close;
         try {
-            submit(() -> {
-                if (global != null) {
-                    global.close();
-                } else {
+            close = submit(() -> {
+                if (global != null) global.closeOnOwningThread();
+                else {
                     executor.shutdown();
                     if (ctx != null) ctx.destroy();
                 }
             });
         } catch (RejectedExecutionException rejected) {
             LOG.e(new IllegalStateException("QuickJS spider executor stopped before destroy", rejected));
+            PlaybackTrace.event(null, "SPIDER_CLOSE", "type=JsSpider state=rejected");
+            return;
+        }
+        if (Thread.currentThread() == ownerThread) return;
+        try {
+            close.get(3, TimeUnit.SECONDS);
+            PlaybackTrace.event(null, "SPIDER_CLOSE", "type=JsSpider state=done");
+        } catch (TimeoutException timeout) {
+            // A timed-out native close is still owned by the JS thread and must not be interrupted.
+            LOG.e(new IllegalStateException("QuickJS spider close timed out; native close stays on owning thread"));
+            PlaybackTrace.event(null, "SPIDER_CLOSE", "type=JsSpider state=timeout");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            PlaybackTrace.event(null, "SPIDER_CLOSE", "type=JsSpider state=interrupted");
+        } catch (Exception error) {
+            LOG.e(error);
+            PlaybackTrace.event(null, "SPIDER_CLOSE", "type=JsSpider state=error");
         }
     }
 
@@ -221,6 +243,7 @@ public class JsSpider extends Spider {
             "}";
     private void initializeJS() throws Exception {
         submit(() -> {
+            ownerThread = Thread.currentThread();
             if (ctx == null) createCtx();
             if (dex != null) createDex();
 

@@ -5,7 +5,6 @@ import androidx.annotation.NonNull;
 
 import com.github.tvbox.osc.core.resource.JsResourceLifecycle;
 import com.github.tvbox.osc.server.ControlManager;
-import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.js.rsa.RSAEncrypt;
 import com.whl.quickjs.wrapper.ContextSetter;
 import com.whl.quickjs.wrapper.Function;
@@ -387,22 +386,14 @@ public class Global {
         for (Object value : lifecycle.callsSnapshot()) ((Call) value).cancel();
     }
 
-    /** Idempotent close; the QuickJS executor performs all timer/executor/runtime destruction. */
-    public void close() {
+    /** Must be called by the QuickJS owning executor; no second close task is queued. */
+    void closeOnOwningThread() {
         JsResourceLifecycle.ClosePlan plan = lifecycle.close();
         if (!closeStarted.compareAndSet(false, true)) return;
-        try {
-            executor.execute(() -> {
-                for (Object value : plan.calls()) ((Call) value).cancel();
-                JsResourceLifecycle.closeOnOwningThread(timer, executor, () -> {
-                    if (runtime != null) runtime.destroy();
-                });
-            });
-        } catch (RejectedExecutionException rejected) {
-            for (Object value : plan.calls()) ((Call) value).cancel();
-            timer.cancel();
-            LOG.e(new IllegalStateException("QuickJS executor stopped before ordered close", rejected));
-        }
+        for (Object value : plan.calls()) ((Call) value).cancel();
+        JsResourceLifecycle.closeOnOwningThread(timer, executor, () -> {
+            if (runtime != null) runtime.destroy();
+        });
     }
     @Keep
     // 声明用于依赖注入的 QuickJSContext
