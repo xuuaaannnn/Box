@@ -298,7 +298,10 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (mPlayerEventListener == null) return;
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
+                // READY is the resume boundary. Some Exo versions report a rendered frame before
+                // this callback; do not let that liveness signal consume the prepared transition.
                 mPlayerEventListener.onPrepared();
+                mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
                 mIsPreparing = false;
             }
             return;
@@ -368,7 +371,6 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     @Override
     public void onRenderedFirstFrame() {
         if (mPlayerEventListener != null) {
-            mIsPreparing = false;
             mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
         }
     }

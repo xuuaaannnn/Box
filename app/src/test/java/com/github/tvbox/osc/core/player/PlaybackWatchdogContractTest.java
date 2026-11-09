@@ -17,8 +17,13 @@ public class PlaybackWatchdogContractTest {
         String exo = read("src/main/java/xyz/doikki/videoplayer/exo/ExoMediaPlayer.java");
         String base = read("src/main/java/xyz/doikki/videoplayer/player/BaseVideoView.java");
         String readyBranch = "mPlayerEventListener.onPrepared();\n                mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START";
-        assertFalse(exo.contains(readyBranch));
+        assertTrue("READY must still dispatch prepared for saved-position resume", exo.contains(readyBranch));
         assertTrue(exo.contains("void onRenderedFirstFrame()"));
+        int firstFrameStart = exo.indexOf("void onRenderedFirstFrame()");
+        int firstFrameEnd = exo.indexOf("void onVideoSizeChanged", firstFrameStart);
+        assertTrue(firstFrameStart >= 0 && firstFrameEnd > firstFrameStart);
+        assertFalse("a rendered-frame callback before READY must not consume prepared",
+                exo.substring(firstFrameStart, firstFrameEnd).contains("mIsPreparing"));
         assertTrue(watchdog.contains("public void onRenderedFirstFrame()"));
         assertTrue(watchdog.contains("WATCHDOG_LIVENESS"));
         assertFalse(watchdog.contains("position > 0) {\n            markFirstFrame"));
@@ -86,6 +91,21 @@ public class PlaybackWatchdogContractTest {
             assertTrue(source.contains("setAudioPlaybackStartedListener"));
             assertTrue(source.contains("playbackWatchdog.onAudioPlaybackStarted()"));
         }
+    }
+
+    @Test public void resumePositionIsIndependentFromLivePositionUpdates() throws Exception {
+        String base = read("src/main/java/xyz/doikki/videoplayer/player/BaseVideoView.java");
+        assertTrue(base.contains("protected long mResumePosition"));
+        assertTrue(base.contains("protected boolean mResumePending"));
+        int prepared = base.indexOf("\n    public void onPrepared() {");
+        assertTrue("prepared callback not found", prepared >= 0);
+        int next = base.indexOf("\n    public void onAudioPlaybackStarted()", prepared);
+        assertTrue(prepared >= 0 && next > prepared);
+        String body = base.substring(prepared, next);
+        assertTrue(body.contains("mResumePending && mResumePosition > 0"));
+        assertTrue(body.contains("seekTo(mResumePosition)"));
+        assertFalse(body.contains("seekTo(mCurrentPosition)"));
+        assertTrue(body.contains("mResumePending = false"));
     }
 
     private static String read(String relative) throws Exception {

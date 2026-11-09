@@ -76,6 +76,8 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
     protected AssetFileDescriptor mAssetFileDescriptor;//assets文件
 
     protected long mCurrentPosition;//当前正在播放视频的位置
+    protected long mResumePosition;//保存的续播位置，避免被实时 position 覆盖
+    protected boolean mResumePending;
 
     //播放器的各种状态
     public static final int STATE_ERROR = -1;
@@ -234,9 +236,13 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
             //读取播放进度
             if (mProgressManager != null) {
                 mCurrentPosition = mProgressManager.getSavedProgress(mProgressKey == null ? mUrl : mProgressKey);
+                mResumePosition = mCurrentPosition;
+                mResumePending = mResumePosition > 0;
             }
         } else {
             mCurrentPosition = 0;
+            mResumePosition = 0;
+            mResumePending = false;
             mPlayFromZeroPosition = false;
         }
         initPlayer();
@@ -575,8 +581,10 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
         if (!isMute() && mAudioFocusHelper != null) {
             mAudioFocusHelper.requestFocus();
         }
-        if (mCurrentPosition > 0) {
-            seekTo(mCurrentPosition);
+        if (mResumePending && mResumePosition > 0) {
+            seekTo(mResumePosition);
+            mResumePending = false;
+            mResumePosition = 0;
         }
     }
 
