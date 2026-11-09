@@ -18,9 +18,11 @@ import com.github.tvbox.osc.bean.LiveChannelGroup;
 import com.github.tvbox.osc.bean.LiveChannelItem;
 import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.bean.SourceBean;
+import com.github.tvbox.osc.core.config.ConfigCacheStore;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.util.AES;
 import com.github.tvbox.osc.util.AdBlocker;
+import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.DefaultConfig;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.M3U8;
@@ -54,6 +56,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.github.tvbox.osc.util.LOG;
 /**
@@ -79,6 +83,8 @@ public class ApiConfig {
     private final JsLoader jsLoader = new JsLoader();
     private final IPyLoader pyLoader =  new pyLoader();
     private final String userAgent = "okhttp/3.15";
+    private final AtomicBoolean configRefreshRunning = new AtomicBoolean();
+    private final ExecutorService configRefreshExecutor = AppExecutors.newSingle("source-config-refresh");
 
     private final String requestAccept = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9";
 
@@ -139,100 +145,159 @@ public class ApiConfig {
 
     public void loadConfig(boolean useCache, LoadConfigCallback callback, Activity activity) {
         if (callback == null) throw new IllegalArgumentException("callback == null");
-        // Embedded source comes from Application Resources, never a concrete Activity singleton.
-        String apiUrl = Hawk.get(HawkConfig.API_URL, App.getInstance().getString(R.string.app_source));
+        String apiUrl = configuredApiUrl();
         if (apiUrl.isEmpty()) {
             callback.error("源地址为空");
             return;
         }
-        File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
+        File cache = configCache(apiUrl);
         if (useCache && cache.exists()) {
             try {
                 parseJson(apiUrl, cache);
                 callback.success();
+                // Keep the running source snapshot stable. The refreshed cache is adopted on
+                // the next Home recreation/process start instead of mutating active searches.
+                refreshConfigCache();
                 return;
             } catch (Throwable th) {
-                th.printStackTrace();
+                LOG.i("Cached source config is invalid, fetching a fresh copy: " + th.getMessage());
             }
         }
-        String TempKey = null, configUrl = "", pk = ";pk;";
+        requestConfig(apiUrl, cache, true, callback, false);
+    }
+
+    /** Refreshes only the on-disk cache; failure never invalidates the currently running config. */
+    public void refreshConfigCache() {
+        if (!configRefreshRunning.compareAndSet(false, true)) return;
+        String apiUrl = configuredApiUrl();
+        if (apiUrl.isEmpty()) {
+            configRefreshRunning.set(false);
+            return;
+        }
+        requestConfig(apiUrl, configCache(apiUrl), false, null, true);
+    }
+
+    private String configuredApiUrl() {
+        return Hawk.get(HawkConfig.API_URL, App.getInstance().getString(R.string.app_source));
+    }
+
+    private File configCache(String apiUrl) {
+        return new File(App.getInstance().getFilesDir(), MD5.encode(apiUrl));
+    }
+
+    private void requestConfig(String apiUrl, File cache, boolean applyToRuntime,
+                               LoadConfigCallback callback, boolean backgroundRefresh) {
+        String tempKey = null, configUrl, pk = ";pk;";
         if (apiUrl.contains(pk)) {
-            String[] a = apiUrl.split(pk);
-            TempKey = a[1];
-            if (apiUrl.startsWith("clan")) {
-                configUrl = clanToAddress(a[0]);
-            } else if (apiUrl.startsWith("http")) {
-                configUrl = a[0];
+            String[] parts = apiUrl.split(pk);
+            tempKey = parts.length > 1 ? parts[1] : null;
+            String address = parts[0];
+            if (address.startsWith("clan")) {
+                configUrl = clanToAddress(address);
             } else {
-                configUrl = "http://" + a[0];
+                configUrl = address.startsWith("http") ? address : "http://" + address;
             }
         } else if (apiUrl.startsWith("clan")) {
             configUrl = clanToAddress(apiUrl);
-        } else if (!apiUrl.startsWith("http")) {
-            configUrl = "http://" + configUrl;
         } else {
-            configUrl = apiUrl;
+            configUrl = apiUrl.startsWith("http") ? apiUrl : "http://" + apiUrl;
         }
-        System.out.println("API URL :" + configUrl);
-        String configKey = TempKey;
-        OkGo.<String>get(configUrl)
-                .headers("User-Agent", userAgent)
-                .headers("Accept", requestAccept)
-                .execute(new AbsCallback<String>() {
-                    @Override
-                    public void onSuccess(Response<String> response) {
-                        try {
-                            String json = response.body();
-                            parseJson(apiUrl, json);
-                            try {
-                                File cacheDir = cache.getParentFile();
-                                if (!cacheDir.exists())
-                                    cacheDir.mkdirs();
-                                if (cache.exists())
-                                    cache.delete();
-                                FileOutputStream fos = new FileOutputStream(cache);
-                                fos.write(json.getBytes("UTF-8"));
-                                fos.flush();
-                                fos.close();
-                            } catch (Throwable th) {
-                                th.printStackTrace();
-                            }
-                            callback.success();
-                        } catch (Throwable th) {
-                            th.printStackTrace();
-                            callback.error("解析配置失败");
-                        }
-                    }
-
-                    @Override
-                    public void onError(Response<String> response) {
-                        super.onError(response);
-                        if (cache.exists()) {
-                            try {
-                                parseJson(apiUrl, cache);
-                                callback.success();
+        final String configKey = tempKey;
+        try {
+            OkGo.<String>get(configUrl)
+                    .headers("User-Agent", userAgent)
+                    .headers("Accept", requestAccept)
+                    .execute(new AbsCallback<String>() {
+                        @Override
+                        public void onSuccess(Response<String> response) {
+                            if (backgroundRefresh) {
+                                try {
+                                    String json = response.body();
+                                    configRefreshExecutor.execute(() -> {
+                                        try {
+                                            validateConfig(json);
+                                            writeConfigCache(cache, json);
+                                        } catch (Throwable th) {
+                                            LOG.i("Background source config refresh failed: " + th.getMessage());
+                                        } finally {
+                                            configRefreshRunning.set(false);
+                                        }
+                                    });
+                                } catch (Throwable th) {
+                                    configRefreshRunning.set(false);
+                                    LOG.i("Unable to queue source config refresh: " + th.getMessage());
+                                }
                                 return;
+                            }
+                            try {
+                                String json = response.body();
+                                parseJson(apiUrl, json);
+                                writeConfigCache(cache, json);
+                                if (callback != null) callback.success();
                             } catch (Throwable th) {
-                                th.printStackTrace();
+                                LOG.i("Source config refresh failed: " + th.getMessage());
+                                if (callback != null) callback.error("解析配置失败");
                             }
                         }
-                        callback.error("拉取配置失败\n" + (response.getException() != null ? response.getException().getMessage() : ""));
-                    }
 
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                        String result = "";
-                        if (response.body() == null) {
-                            result = "";
-                        } else {
-                            result = FindResult(response.body().string(), configKey);
+                        @Override
+                        public void onError(Response<String> response) {
+                            try {
+                                if (!backgroundRefresh && cache.exists()) {
+                                    try {
+                                        parseJson(apiUrl, cache);
+                                        if (callback != null) callback.success();
+                                        return;
+                                    } catch (Throwable th) {
+                                        LOG.i("Cached source config fallback failed: " + th.getMessage());
+                                    }
+                                }
+                                if (callback != null) {
+                                    callback.error("拉取配置失败\n" + (response.getException() != null
+                                            ? response.getException().getMessage() : ""));
+                                }
+                            } finally {
+                                if (backgroundRefresh) configRefreshRunning.set(false);
+                            }
                         }
-                        if (apiUrl.startsWith("clan")) {
-                            result = clanContentFix(clanToAddress(apiUrl), result);
+
+                        @Override
+                        public String convertResponse(okhttp3.Response response) throws Throwable {
+                            String result = response.body() == null ? ""
+                                    : FindResult(response.body().string(), configKey);
+                            if (apiUrl.startsWith("clan")) {
+                                result = clanContentFix(clanToAddress(apiUrl), result);
+                            }
+                            return fixContentPath(apiUrl, result);
                         }
-                        result = fixContentPath(apiUrl, result);
-                        return result;
-                    }
-                });
+                    });
+        } catch (RuntimeException error) {
+            if (backgroundRefresh) configRefreshRunning.set(false);
+            if (callback != null) callback.error("拉取配置失败\n" + error.getMessage());
+        }
+    }
+
+    private void writeConfigCache(File cache, String json) {
+        try {
+            ConfigCacheStore.writeAtomically(cache, json);
+        } catch (Throwable cacheError) {
+            LOG.i("Unable to update source config cache: " + cacheError.getMessage());
+        }
+    }
+
+    private void validateConfig(String json) {
+        JsonObject root = new Gson().fromJson(json, JsonObject.class);
+        if (root == null) throw new IllegalArgumentException("Empty source config");
+        JsonArray sites = root.has("video")
+                ? root.getAsJsonObject("video").getAsJsonArray("sites")
+                : root.getAsJsonArray("sites");
+        if (sites == null || sites.size() == 0) throw new IllegalArgumentException("Source config has no sites");
+        for (JsonElement element : sites) {
+            JsonObject site = element.getAsJsonObject();
+            if (!site.has("key") || !site.has("type") || !site.has("api")) {
+                throw new IllegalArgumentException("Source config contains an incomplete site");
+            }
+        }
     }
 
     public void loadJar(boolean useCache, String spider, LoadConfigCallback callback) {
@@ -333,15 +398,7 @@ public class ApiConfig {
     }
 
     private void parseJson(String apiUrl, File f) throws Throwable {
-        System.out.println("从本地缓存加载" + f.getAbsolutePath());
-        BufferedReader bReader = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
-        StringBuilder sb = new StringBuilder();
-        String s = "";
-        while ((s = bReader.readLine()) != null) {
-            sb.append(s + "\n");
-        }
-        bReader.close();
-        parseJson(apiUrl, sb.toString());
+        parseJson(apiUrl, ConfigCacheStore.read(f));
     }
 
     private static  String jarCache ="true";
@@ -357,6 +414,7 @@ public class ApiConfig {
         livePlayHeaders = infoJson.getAsJsonArray("livePlayHeaders");
         // 远端站点源
         SourceBean firstSite = null;
+        LinkedHashMap<String, SourceBean> parsedSources = new LinkedHashMap<>();
         JsonArray sites = infoJson.has("video") ? infoJson.getAsJsonObject("video").getAsJsonArray("sites") : infoJson.get("sites").getAsJsonArray();
         for (JsonElement opt : sites) {
             JsonObject obj = (JsonObject) opt;
@@ -383,9 +441,11 @@ public class ApiConfig {
             sb.setStyle(DefaultConfig.safeJsonString(obj, "style", ""));
             if (firstSite == null && sb.getHide() == 0)
                 firstSite = sb;
-            sourceBeanList.put(siteKey, sb);
+            parsedSources.put(siteKey, sb);
         }
-        if (sourceBeanList != null && sourceBeanList.size() > 0) {
+        sourceBeanList.clear();
+        sourceBeanList.putAll(parsedSources);
+        if (sourceBeanList.size() > 0) {
             String home = Hawk.get(HawkConfig.HOME_API, "");
             SourceBean sh = getSource(home);
             if (sh == null || sh.getHide() == 1)
