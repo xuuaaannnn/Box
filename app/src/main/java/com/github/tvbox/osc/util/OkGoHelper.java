@@ -42,9 +42,15 @@ public class OkGoHelper {
     public static final long DEFAULT_MILLISECONDS = 10000;      //默认的超时时间
     private static final int MAX_REQUESTS = 24;
     private static final int MAX_REQUESTS_PER_HOST = 6;
+    private static final int SPIDER_MAX_REQUESTS = 6;
+    private static final int SPIDER_MAX_REQUESTS_PER_HOST = 3;
     private static final int MAX_IDLE_CONNECTIONS = 8;
 
     private static final Dispatcher sharedDispatcher = createDispatcher();
+    // Playback transport is isolated from aggregate-search/API work. Keep DNS/TLS/connection-pool
+    // sharing, but never let a search backlog starve media reads.
+    private static final Dispatcher playbackDispatcher = createDispatcher();
+    private static final Dispatcher spiderDispatcher = createSpiderDispatcher();
     private static final ConnectionPool sharedConnectionPool = new ConnectionPool(MAX_IDLE_CONNECTIONS, 5, TimeUnit.MINUTES);
 
     //https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/200
@@ -64,7 +70,7 @@ public class OkGoHelper {
     }};
 
     static void initExoOkHttpClient() {
-        OkHttpClient.Builder builder = newSharedBuilder();
+        OkHttpClient.Builder builder = newPlaybackBuilder();
         HttpLoggingInterceptor loggingInterceptor = new HttpLoggingInterceptor("OkExoPlayer");
 
         if (Hawk.get(HawkConfig.DEBUG_OPEN, false)) {
@@ -150,7 +156,7 @@ public class OkGoHelper {
     static OkHttpClient defaultClient = null;
     static OkHttpClient noRedirectClient = null;
     private static volatile OkHttpClient m3u8ProxyClient = null;
-    /** 单次 /m3u8-proxy 调用（含 body）硬上限；RemoteServer 最多两次尝试，总窗口约 4s。 */
+    /** m3u8 代理 2s 全调用超时，使用独立播放池；RemoteServer 总窗口约 4s。 */
     private static final long M3U8_PROXY_CALL_TIMEOUT_MS = 2000;
 
     public static OkHttpClient getDefaultClient() {
@@ -167,7 +173,7 @@ public class OkGoHelper {
         if (client == null) {
             // 构建放在锁外：锁内只做引用发布，避免持锁执行 SSL/Hawk 初始化；
             // 极端并发下可能重复构建，代价仅为多一个临时 client 实例，可接受
-            OkHttpClient built = newSharedBuilder()
+            OkHttpClient built = newPlaybackBuilder()
                     .callTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                     .connectTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                     .readTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -216,7 +222,7 @@ public class OkGoHelper {
         builder.followSslRedirects(false);
         noRedirectClient = builder.build();
 
-        ExoMediaSourceHelper.getInstance(App.getInstance()).setOkClient(defaultClient);
+        ExoMediaSourceHelper.getInstance(App.getInstance()).setOkClient(newPlaybackBuilder().build());
     }
 
     public static OkHttpClient.Builder newSharedBuilder() {
@@ -234,10 +240,25 @@ public class OkGoHelper {
         return builder;
     }
 
+    public static OkHttpClient.Builder newSpiderBuilder() {
+        return newSharedBuilder().dispatcher(spiderDispatcher);
+    }
+
+    public static OkHttpClient.Builder newPlaybackBuilder() {
+        return newSharedBuilder().dispatcher(playbackDispatcher);
+    }
+
     private static Dispatcher createDispatcher() {
         Dispatcher dispatcher = new Dispatcher();
         dispatcher.setMaxRequests(MAX_REQUESTS);
         dispatcher.setMaxRequestsPerHost(MAX_REQUESTS_PER_HOST);
+        return dispatcher;
+    }
+
+    private static Dispatcher createSpiderDispatcher() {
+        Dispatcher dispatcher = createDispatcher();
+        dispatcher.setMaxRequests(SPIDER_MAX_REQUESTS);
+        dispatcher.setMaxRequestsPerHost(SPIDER_MAX_REQUESTS_PER_HOST);
         return dispatcher;
     }
 
@@ -247,11 +268,6 @@ public class OkGoHelper {
     }
 
     public static void clearDnsCache() {
-    }
-
-    public static void tuneForPlayback(boolean active) {
-        sharedDispatcher.setMaxRequests(active ? 16 : MAX_REQUESTS);
-        sharedDispatcher.setMaxRequestsPerHost(active ? 4 : MAX_REQUESTS_PER_HOST);
     }
 
     private static synchronized void setOkHttpSsl(OkHttpClient.Builder builder) {

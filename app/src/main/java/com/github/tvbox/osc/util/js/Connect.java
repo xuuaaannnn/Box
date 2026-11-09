@@ -106,13 +106,14 @@ public class Connect {
     }
     public static void cancelByTag(Object tag) {
         try {
-            if (client != null) {
-                for (Call call : client.dispatcher().queuedCalls()) {
+            OkHttpClient spiderClient = OkHttp.client();
+            if (spiderClient != null) {
+                for (Call call : spiderClient.dispatcher().queuedCalls()) {
                     if (tag.equals(call.request().tag())) {
                         call.cancel();
                     }
                 }
-                for (Call call : client.dispatcher().runningCalls()) {
+                for (Call call : spiderClient.dispatcher().runningCalls()) {
                     if (tag.equals(call.request().tag())) {
                         call.cancel();
                     }
