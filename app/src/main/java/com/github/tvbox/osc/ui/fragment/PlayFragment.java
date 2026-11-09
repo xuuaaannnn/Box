@@ -1462,7 +1462,7 @@ public class PlayFragment extends BaseLazyFragment {
         pendingTraceSessionId = null;
         playSessionId = PlaybackTrace.begin(requestedTraceSessionId, sourceKey, mVodInfo.playFlag, vs.url);
         playbackGeneration = RemoteServer.activatePlayback(PLAYBACK_OWNER, playSessionId);
-        PlaybackResourceGuard.switchPlayback(previousPlaySessionId, playSessionId);
+        PlaybackResourceGuard.switchPlayback(previousPlaySessionId, playSessionId, sourceKey);
         if (playbackWatchdog != null) playbackWatchdog.stop("new-play");
         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH, mVodInfo.getplayIndex()));
         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH_NOTIFY, mVodInfo.name + "&&" + vs.name));
