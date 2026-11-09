@@ -7,7 +7,6 @@ import android.util.Log;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 
-import com.github.catvod.crawler.JsLoader;
 import com.github.catvod.crawler.Spider;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.App;
@@ -26,6 +25,7 @@ import com.github.tvbox.osc.util.FeatureFlags;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.MD5;
+import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.thunder.Thunder;
 import com.github.tvbox.osc.util.urlhttp.OkHttpUtil;
 import com.github.tvbox.osc.util.FileUtils;
@@ -76,37 +76,7 @@ public class SourceViewModel extends ViewModel {
     public MutableLiveData<AbsXml> quickSearchResult;
     public MutableLiveData<AbsXml> detailResult;
     public MutableLiveData<JSONObject> playResult;
-    private ExecutorService searchExecutorService;
     public Gson gson;
-
-    public void initExecutor() {
-        if (searchExecutorService != null) {
-            searchExecutorService.shutdownNow();
-            searchExecutorService = null;
-            JsLoader.stopAll();
-        }
-        searchExecutorService = AppExecutors.newSearchPool("source");
-    }
-
-    public void execute(Runnable runnable) {
-        if (searchExecutorService != null) {
-            searchExecutorService.execute(runnable);
-        }
-    }
-
-    public List<Runnable> shutdownNow() {
-        if (searchExecutorService == null) return new ArrayList<>();
-        List<Runnable> tasks = searchExecutorService.shutdownNow();
-        searchExecutorService = null;
-        return tasks;
-    }
-
-    public void destroyExecutor() {
-        if (searchExecutorService != null) {
-            searchExecutorService.shutdownNow();
-            searchExecutorService = null;
-        }
-    }
 
     public SourceViewModel() {
         sortResult = new MutableLiveData<>();
@@ -129,6 +99,7 @@ public class SourceViewModel extends ViewModel {
     };
     // homeContent
     public void getSort(final String sourceKey) {
+        if (PlaybackResourceGuard.isExclusive()) return;
         LOG.i("echo--getSort-start");
         if (sourceKey == null) {
             sortResult.postValue(null);
@@ -313,6 +284,7 @@ public class SourceViewModel extends ViewModel {
 
     // categoryContent
     public void getList(MovieSort.SortData sortData, int page) {
+        if (PlaybackResourceGuard.isExclusive()) return;
         SourceBean homeSourceBean = ApiConfig.get().getHomeSourceBean();
         int type = homeSourceBean.getType();
         if (type == 3) {
@@ -605,7 +577,8 @@ public class SourceViewModel extends ViewModel {
     }
 
     // searchContent
-    public void getSearch(String sourceKey, String wd) {
+    public void getSearch(String sourceKey, String wd, long requestId) {
+        if (PlaybackResourceGuard.isExclusive()) return;
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         int type = sourceBean.getType();
         if (type == 3) {
@@ -613,13 +586,13 @@ public class SourceViewModel extends ViewModel {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
                 String search = sp.searchContent(wd, false);
                 if (!TextUtils.isEmpty(search)) {
-                    json(searchResult, search, sourceBean.getKey());
+                    json(searchResult, search, sourceBean.getKey(), requestId);
                 } else {
-                    json(searchResult, "", sourceBean.getKey());
+                    json(searchResult, "", sourceBean.getKey(), requestId);
                 }
             } catch (Throwable th) {
                 th.printStackTrace();
-                json(searchResult, "", sourceBean.getKey());
+                json(searchResult, "", sourceBean.getKey(), requestId);
             }
         } else if (type == 0 || type == 1) {
             OkGo.<String>get(sourceBean.getApi())
@@ -640,10 +613,10 @@ public class SourceViewModel extends ViewModel {
                         public void onSuccess(Response<String> response) {
                             if (type == 0) {
                                 String xml = response.body();
-                                xml(searchResult, xml, sourceBean.getKey());
+                                xml(searchResult, xml, sourceBean.getKey(), requestId);
                             } else {
                                 String json = response.body();
-                                json(searchResult, json, sourceBean.getKey());
+                                json(searchResult, json, sourceBean.getKey(), requestId);
                             }
                         }
 
@@ -651,7 +624,7 @@ public class SourceViewModel extends ViewModel {
                         public void onError(Response<String> response) {
                             super.onError(response);
                             // searchResult.postValue(null);
-                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null));
+                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null, requestId));
                         }
                     });
         } else if (type == 4) {
@@ -673,32 +646,32 @@ public class SourceViewModel extends ViewModel {
                         @Override
                         public void onSuccess(Response<String> response) {
                             String json = response.body();
-                            LOG.i(json);
-                            json(searchResult, json, sourceBean.getKey());
+                            json(searchResult, json, sourceBean.getKey(), requestId);
                         }
 
                         @Override
                         public void onError(Response<String> response) {
                             super.onError(response);
-                            // searchResult.postValue(null);
-                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null));
+                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null, requestId));
                         }
                     });
         } else {
-            searchResult.postValue(null);
+            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null, requestId));
         }
     }
 
     // searchContent
-    public void getQuickSearch(String sourceKey, String wd) {
+    public void getQuickSearch(String sourceKey, String wd, long requestId) {
+        if (PlaybackResourceGuard.isExclusive()) return;
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         int type = sourceBean.getType();
         if (type == 3) {
             try {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
-                json(quickSearchResult, sp.searchContent(wd, true), sourceBean.getKey());
+                json(quickSearchResult, sp.searchContent(wd, true), sourceBean.getKey(), requestId);
             } catch (Throwable th) {
                 th.printStackTrace();
+                json(quickSearchResult, "", sourceBean.getKey(), requestId);
             }
         } else if (type == 0 || type == 1) {
             OkGo.<String>get(sourceBean.getApi())
@@ -719,10 +692,10 @@ public class SourceViewModel extends ViewModel {
                         public void onSuccess(Response<String> response) {
                             if (type == 0) {
                                 String xml = response.body();
-                                xml(quickSearchResult, xml, sourceBean.getKey());
+                                xml(quickSearchResult, xml, sourceBean.getKey(), requestId);
                             } else {
                                 String json = response.body();
-                                json(quickSearchResult, json, sourceBean.getKey());
+                                json(quickSearchResult, json, sourceBean.getKey(), requestId);
                             }
                         }
 
@@ -730,7 +703,7 @@ public class SourceViewModel extends ViewModel {
                         public void onError(Response<String> response) {
                             super.onError(response);
                             // quickSearchResult.postValue(null);
-                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null));
+                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null, requestId));
                         }
                     });
         } else if (type == 4) {
@@ -738,7 +711,7 @@ public class SourceViewModel extends ViewModel {
                     .params("wd", wd)
                     .params("ac", "detail")
                     .params("quick", "true")
-                    .tag("search")
+                    .tag("quick_search")
                     .execute(new AbsCallback<String>() {
                         @Override
                         public String convertResponse(okhttp3.Response response) throws Throwable {
@@ -752,19 +725,17 @@ public class SourceViewModel extends ViewModel {
                         @Override
                         public void onSuccess(Response<String> response) {
                             String json = response.body();
-                            LOG.i(json);
-                            json(quickSearchResult, json, sourceBean.getKey());
+                            json(quickSearchResult, json, sourceBean.getKey(), requestId);
                         }
 
                         @Override
                         public void onError(Response<String> response) {
                             super.onError(response);
-                            // searchResult.postValue(null);
-                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null));
+                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null, requestId));
                         }
                     });
         } else {
-            quickSearchResult.postValue(null);
+            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null, requestId));
         }
     }
 
@@ -1423,6 +1394,10 @@ public class SourceViewModel extends ViewModel {
     }
 
     private AbsXml xml(MutableLiveData<AbsXml> result, String xml, String sourceKey) {
+        return xml(result, xml, sourceKey, 0);
+    }
+
+    private AbsXml xml(MutableLiveData<AbsXml> result, String xml, String sourceKey, long requestId) {
         try {
             XStream xstream = new XStream(new DomDriver());//创建Xstram对象
             xstream.autodetectAnnotations(true);
@@ -1438,9 +1413,9 @@ public class SourceViewModel extends ViewModel {
             AbsXml data = (AbsXml) xstream.fromXML(xml);
             absXml(data, sourceKey);
             if (searchResult == result) {
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data));
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data, requestId));
             } else if (quickSearchResult == result) {
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, data));
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, data, requestId));
             } else if (result != null) {
                 if (result == detailResult) {
                     data = checkPush(data);
@@ -1452,9 +1427,9 @@ public class SourceViewModel extends ViewModel {
             return data;
         } catch (Exception e) {
             if (searchResult == result) {
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null));
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null, requestId));
             } else if (quickSearchResult == result) {
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null));
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null, requestId));
             } else if (result != null) {
                 result.postValue(null);
             }
@@ -1463,6 +1438,10 @@ public class SourceViewModel extends ViewModel {
     }
 
     private AbsXml json(MutableLiveData<AbsXml> result, String json, String sourceKey) {
+        return json(result, json, sourceKey, 0);
+    }
+
+    private AbsXml json(MutableLiveData<AbsXml> result, String json, String sourceKey, long requestId) {
         try {
             // 测试数据
             /*json = "{\n" +
@@ -1486,9 +1465,9 @@ public class SourceViewModel extends ViewModel {
             AbsXml data = absJson.toAbsXml();
             absXml(data, sourceKey);
             if (searchResult == result) {
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data));
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data, requestId));
             } else if (quickSearchResult == result) {
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, data));
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, data, requestId));
             } else if (result != null) {
                 if (result == detailResult) {
                     data = checkPush(data);
@@ -1500,9 +1479,9 @@ public class SourceViewModel extends ViewModel {
             return data;
         } catch (Exception e) {
             if (searchResult == result) {
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null));
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null, requestId));
             } else if (quickSearchResult == result) {
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null));
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null, requestId));
             } else if (result != null) {
                 result.postValue(null);
             }

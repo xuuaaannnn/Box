@@ -7,7 +7,6 @@ import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Paint;
@@ -44,8 +43,10 @@ import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.bean.VodSeriesGroup;
 import com.github.tvbox.osc.cache.RoomDataManger;
 import com.github.tvbox.osc.core.history.HistoryRepository;
+import com.github.tvbox.osc.core.player.BackgroundTaskGate;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.controller.VodController;
+import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.server.PlayService;
 import com.github.tvbox.osc.ui.adapter.SeriesAdapter;
@@ -146,11 +147,15 @@ public class DetailActivity extends BaseActivity {
     private HashMap<String, String> mCheckSources = null;
     private V7GridLayoutManager mGridViewLayoutMgr = null;
     private String preFlag = "";
-    private List<Runnable> pauseRunnable = null;
     private String searchTitle = "";
-    private boolean hadQuickStart = false;
     private final List<String> quickSearchWord = new ArrayList<>();
-    private ExecutorService searchExecutorService = null;
+    private final BackgroundTaskGate quickSearchGate = new BackgroundTaskGate(
+            () -> AppExecutors.newSearchPool("detail-search"),
+            ExecutorService::shutdownNow,
+            PlaybackResourceGuard::isExclusive);
+    private final PlaybackResourceGuard.BackgroundListener playbackExclusiveListener = exclusive -> {
+        if (exclusive) cancelQuickSearch();
+    };
     private SeriesGroupAdapter seriesGroupAdapter;
     private List<List<VodInfo.VodSeries>> uu;
     private int GroupCount;
@@ -357,27 +362,7 @@ public class DetailActivity extends BaseActivity {
                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH, quickSearchData));
                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, quickSearchWord));
                 quickSearchDialog.show();
-                if (pauseRunnable != null && pauseRunnable.size() > 0) {
-                    searchExecutorService = AppExecutors.newSearchPool("detail-resume");
-                    for (Runnable runnable : pauseRunnable) {
-                        searchExecutorService.execute(runnable);
-                    }
-                    pauseRunnable.clear();
-                    pauseRunnable = null;
-                }
-                quickSearchDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-                    @Override
-                    public void onDismiss(DialogInterface dialog) {
-                        try {
-                            if (searchExecutorService != null) {
-                                pauseRunnable = searchExecutorService.shutdownNow();
-                                searchExecutorService = null;
-                            }
-                        } catch (Throwable th) {
-                            th.printStackTrace();
-                        }
-                    }
-                });
+                quickSearchDialog.setOnDismissListener(dialog -> cancelQuickSearch());
             }
         });
         tvCollect.setOnClickListener(new View.OnClickListener() {
@@ -747,6 +732,7 @@ public class DetailActivity extends BaseActivity {
     }
 
     private void initViewModel() {
+        PlaybackResourceGuard.addBackgroundListener(playbackExclusiveListener);
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
         sourceViewModel.detailResult.observe(this, new Observer<AbsXml>() {
             @Override
@@ -939,6 +925,7 @@ public class DetailActivity extends BaseActivity {
         } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_SELECT) {
             if (event.obj != null) {
                 Movie.Video video = (Movie.Video) event.obj;
+                cancelQuickSearch();
                 loadDetail(video.id, video.sourceKey);
             }
         } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_WORD_CHANGE) {
@@ -946,7 +933,7 @@ public class DetailActivity extends BaseActivity {
                 String word = (String) event.obj;
                 switchSearchWord(word);
             }
-        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_RESULT) {
+        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_RESULT && quickSearchGate.accepts(event.requestId)) {
             try {
                 searchData(event.obj == null ? null : (AbsXml) event.obj);
             } catch (Exception e) {
@@ -997,7 +984,7 @@ public class DetailActivity extends BaseActivity {
     }
 
     private void switchSearchWord(String word) {
-        OkGo.getInstance().cancelTag("quick_search");
+        cancelQuickSearch();
         quickSearchData.clear();
         searchTitle = word;
         searchResult();
@@ -1008,15 +995,16 @@ public class DetailActivity extends BaseActivity {
     }
 
     private void startQuickSearch() {
+        cancelQuickSearch();
         initCheckedSourcesForSearch();
-        if (hadQuickStart)
-            return;
-        hadQuickStart = true;
-        OkGo.getInstance().cancelTag("quick_search");
         quickSearchWord.clear();
         searchTitle = mVideo.name;
         quickSearchData.clear();
         quickSearchWord.add(searchTitle);
+        searchResult();
+        final long requestId = quickSearchGate.token();
+        final String title = searchTitle;
+        if (requestId == 0) return;
         // 分词
         OkGo.<String>get("https://api.yesapi.cn/?service=App.Scws.GetWords&text=" + searchTitle + "&app_key=CEE4B8A091578B252AC4C92FB4E893C3&sign=CB7602F3AC922808AF5D475D8DA33302")
                 .tag("fenci")
@@ -1032,6 +1020,7 @@ public class DetailActivity extends BaseActivity {
 
                     @Override
                     public void onSuccess(Response<String> response) {
+                        if (!quickSearchGate.accepts(requestId)) return;
                         String json = response.body();
                         quickSearchWord.clear();
                         try {
@@ -1044,7 +1033,7 @@ public class DetailActivity extends BaseActivity {
                         } catch (Throwable th) {
                             th.printStackTrace();
                         }
-                        quickSearchWord.add(searchTitle);
+                        quickSearchWord.add(title);
                         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, quickSearchWord));
                     }
 
@@ -1053,20 +1042,12 @@ public class DetailActivity extends BaseActivity {
                         super.onError(response);
                     }
                 });
-
-        searchResult();
     }
 
     private void searchResult() {
-        try {
-            if (searchExecutorService != null) {
-                searchExecutorService.shutdownNow();
-                searchExecutorService = null;
-            }
-        } catch (Throwable th) {
-            th.printStackTrace();
-        }
-        searchExecutorService = AppExecutors.newSearchPool("detail-search");
+        if (!quickSearchGate.begin()) return;
+        final long requestId = quickSearchGate.token();
+        final String title = searchTitle;
         List<SourceBean> searchRequestList = new ArrayList<>();
         searchRequestList.addAll(ApiConfig.get().getSourceBeanList());
         SourceBean home = ApiConfig.get().getHomeSourceBean();
@@ -1084,13 +1065,18 @@ public class DetailActivity extends BaseActivity {
             siteKey.add(bean.getKey());
         }
         for (String key : siteKey) {
-            searchExecutorService.execute(new Runnable() {
-                @Override
-                public void run() {
-                    sourceViewModel.getQuickSearch(key, searchTitle);
+            quickSearchGate.execute(() -> {
+                if (quickSearchGate.accepts(requestId)) {
+                    sourceViewModel.getQuickSearch(key, title, requestId);
                 }
             });
         }
+    }
+
+    private void cancelQuickSearch() {
+        quickSearchGate.cancel();
+        OkGo.getInstance().cancelTag("quick_search");
+        OkGo.getInstance().cancelTag("fenci");
     }
 
     private void searchData(AbsXml absXml) {
@@ -1130,6 +1116,7 @@ public class DetailActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        PlaybackResourceGuard.removeBackgroundListener(playbackExclusiveListener);
         if (historyRepository != null) {
             historyRepository.close();
             historyRepository = null;
@@ -1140,17 +1127,8 @@ public class DetailActivity extends BaseActivity {
             unregisterReceiver(mHomeKeyReceiver);
             mHomeKeyReceiver = null;
         }
-        try {
-            if (searchExecutorService != null) {
-                searchExecutorService.shutdownNow();
-                searchExecutorService = null;
-            }
-        } catch (Throwable th) {
-            th.printStackTrace();
-        }
-        OkGo.getInstance().cancelTag("fenci");
+        cancelQuickSearch();
         OkGo.getInstance().cancelTag("detail");
-        OkGo.getInstance().cancelTag("quick_search");
         OkGo.getInstance().cancelTag("pushVod");
         EventBus.getDefault().unregister(this);
         if (!showPreview && FeatureFlags.isThunderEnabled()) Thunder.stop(true);

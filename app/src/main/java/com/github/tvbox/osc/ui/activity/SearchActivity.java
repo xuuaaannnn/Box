@@ -41,6 +41,7 @@ import com.github.tvbox.osc.data.SearchPresenter;
 import com.github.tvbox.osc.event.InputMsgEvent;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
+import com.github.tvbox.osc.core.player.BackgroundTaskGate;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.adapter.PinyinAdapter;
 import com.github.tvbox.osc.ui.adapter.SearchAdapter;
@@ -51,8 +52,10 @@ import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.ui.tv.QRCodeGen;
 import com.github.tvbox.osc.ui.tv.widget.CustomEditText;
 import com.github.tvbox.osc.ui.tv.widget.SearchKeyboard;
+import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SettingsUtil;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
@@ -80,6 +83,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import me.jessyan.autosize.utils.AutoSizeUtils;
@@ -173,23 +177,13 @@ public class SearchActivity extends BaseActivity {
         return rootView.getBottom() == r.bottom;
     }
 
-    private List<Runnable> pauseRunnable = null;
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (pauseRunnable != null && pauseRunnable.size() > 0) {
-            allRunCount.set(pauseRunnable.size());
-            if (sourceViewModel != null) {
-                sourceViewModel.initExecutor();
-                for (Runnable runnable : pauseRunnable) {
-                    sourceViewModel.execute(runnable);
-                }
-            }
-            pauseRunnable.clear();
-            pauseRunnable = null;
-        }
-    }
+    private final BackgroundTaskGate searchGate = new BackgroundTaskGate(
+            () -> AppExecutors.newSearchPool("source"),
+            ExecutorService::shutdownNow,
+            PlaybackResourceGuard::isExclusive);
+    private final PlaybackResourceGuard.BackgroundListener playbackExclusiveListener = exclusive -> {
+        if (exclusive) cancel();
+    };
 
     private void initView() {
         EventBus.getDefault().register(this);
@@ -265,11 +259,8 @@ public class SearchActivity extends BaseActivity {
                 Movie.Video video = searchAdapter.getData().get(position);
                 if (video != null) {
                     try {
-                        if (sourceViewModel != null) {
-                            pauseRunnable = sourceViewModel.shutdownNow();
-                            JsLoader.stopAll();
-                            sourceViewModel.destroyExecutor();
-                        }
+                        cancel();
+                        JsLoader.stopAll();
                     } catch (Throwable th) {
                         th.printStackTrace();
                     }
@@ -561,6 +552,7 @@ public class SearchActivity extends BaseActivity {
     private void initViewModel() {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
         searchPresenter = new SearchPresenter();
+        PlaybackResourceGuard.addBackgroundListener(playbackExclusiveListener);
     }
 
     /**
@@ -692,7 +684,7 @@ public class SearchActivity extends BaseActivity {
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void refresh(RefreshEvent event) {
-        if (event.type == RefreshEvent.TYPE_SEARCH_RESULT) {
+        if (event.type == RefreshEvent.TYPE_SEARCH_RESULT && searchGate.accepts(event.requestId)) {
             try {
                 searchData(event.obj == null ? null : (AbsXml) event.obj);
             } catch (Exception e) {
@@ -718,14 +710,14 @@ public class SearchActivity extends BaseActivity {
     private AtomicInteger allRunCount = new AtomicInteger(0);
 
     private void searchResult() {
-        try {
-            sourceViewModel.initExecutor();
-        } catch (Throwable th) {
-            th.printStackTrace();
-        } finally {
-            searchAdapter.setNewData(new ArrayList<>());
-            allRunCount.set(0);
+        if (!searchGate.begin()) {
+            showEmpty();
+            return;
         }
+        final long requestId = searchGate.token();
+        final String title = searchTitle;
+        searchAdapter.setNewData(new ArrayList<>());
+        allRunCount.set(0);
 
         List<SourceBean> searchRequestList = new ArrayList<>();
 
@@ -765,12 +757,11 @@ public class SearchActivity extends BaseActivity {
         }
 
         for (String key : siteKey) {
-            sourceViewModel.execute(new Runnable() {
-                @Override
-                public void run() {
-                    sourceViewModel.getSearch(key, searchTitle);
-                }
-            });
+            if (!searchGate.execute(() -> {
+                if (searchGate.accepts(requestId)) sourceViewModel.getSearch(key, title, requestId);
+            })) {
+                searchData(null);
+            }
         }
     }
 
@@ -802,22 +793,16 @@ public class SearchActivity extends BaseActivity {
     }
 
     private void cancel() {
+        searchGate.cancel();
         OkGo.getInstance().cancelTag("search");
     }
 
     @Override
     protected void onDestroy() {
+        PlaybackResourceGuard.removeBackgroundListener(playbackExclusiveListener);
         super.onDestroy();
         cancel();
-        try {
-            if (sourceViewModel != null) {
-                sourceViewModel.shutdownNow();
-                sourceViewModel.destroyExecutor();
-                JsLoader.stopAll();
-            }
-        } catch (Throwable th) {
-            th.printStackTrace();
-        }
+        JsLoader.stopAll();
         EventBus.getDefault().unregister(this);
     }
 

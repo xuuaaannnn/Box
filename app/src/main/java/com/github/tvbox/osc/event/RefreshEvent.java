@@ -29,13 +29,20 @@ public class RefreshEvent {
     public static final int TYPE_SET_DANMU_SETTINGS = 18;
     public int type;
     public Object obj;
+    /** Non-zero for cancellable search batches; prevents late callbacks crossing a batch boundary. */
+    public long requestId;
 
     public RefreshEvent(int type) {
         this.type = type;
     }
 
     public RefreshEvent(int type, Object obj) {
+        this(type, obj, 0);
+    }
+
+    public RefreshEvent(int type, Object obj, long requestId) {
         this.type = type;
         this.obj = obj;
+        this.requestId = requestId;
     }
 }

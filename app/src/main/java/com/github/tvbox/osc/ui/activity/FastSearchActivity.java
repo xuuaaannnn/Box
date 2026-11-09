@@ -22,11 +22,13 @@ import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
+import com.github.tvbox.osc.core.player.BackgroundTaskGate;
 import com.github.tvbox.osc.ui.adapter.FastListAdapter;
 import com.github.tvbox.osc.ui.adapter.FastSearchAdapter;
 import com.github.tvbox.osc.ui.adapter.SearchWordAdapter;
 import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
+import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.google.gson.Gson;
@@ -112,21 +114,13 @@ public class FastSearchActivity extends BaseActivity {
         initData();
     }
 
-    private List<Runnable> pauseRunnable = null;
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (pauseRunnable != null && pauseRunnable.size() > 0) {
-            searchExecutorService = AppExecutors.newSearchPool("fast-search-resume");
-            allRunCount.set(pauseRunnable.size());
-            for (Runnable runnable : pauseRunnable) {
-                searchExecutorService.execute(runnable);
-            }
-            pauseRunnable.clear();
-            pauseRunnable = null;
-        }
-    }
+    private final BackgroundTaskGate searchGate = new BackgroundTaskGate(
+            () -> AppExecutors.newSearchPool("fast-search"),
+            ExecutorService::shutdownNow,
+            PlaybackResourceGuard::isExclusive);
+    private final PlaybackResourceGuard.BackgroundListener playbackExclusiveListener = exclusive -> {
+        if (exclusive) cancel();
+    };
 
     private void initView() {
         EventBus.getDefault().register(this);
@@ -204,11 +198,8 @@ public class FastSearchActivity extends BaseActivity {
                 Movie.Video video = searchAdapter.getData().get(position);
                 if (video != null) {
                     try {
-                        if (searchExecutorService != null) {
-                            pauseRunnable = searchExecutorService.shutdownNow();
-                            searchExecutorService = null;
-                            JsLoader.stopAll();
-                        }
+                        cancel();
+                        JsLoader.stopAll();
                     } catch (Throwable th) {
                         th.printStackTrace();
                     }
@@ -230,11 +221,8 @@ public class FastSearchActivity extends BaseActivity {
                 Movie.Video video = searchAdapterFilter.getData().get(position);
                 if (video != null) {
                     try {
-                        if (searchExecutorService != null) {
-                            pauseRunnable = searchExecutorService.shutdownNow();
-                            searchExecutorService = null;
-                            JsLoader.stopAll();
-                        }
+                        cancel();
+                        JsLoader.stopAll();
                     } catch (Throwable th) {
                         th.printStackTrace();
                     }
@@ -265,6 +253,7 @@ public class FastSearchActivity extends BaseActivity {
 
     private void initViewModel() {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
+        PlaybackResourceGuard.addBackgroundListener(playbackExclusiveListener);
     }
 
     private void filterResult(String spName) {
@@ -285,8 +274,8 @@ public class FastSearchActivity extends BaseActivity {
         mGridViewFilter.setVisibility(View.VISIBLE);
     }
 
-    private void fenci() {
-        if (!quickSearchWord.isEmpty()) return; // 如果经有分词了，不再进行二次分词
+    private void fenci(long requestId) {
+        if (!quickSearchWord.isEmpty() || !searchGate.accepts(requestId)) return;
         // 分词
         OkGo.<String>get("https://api.yesapi.cn/?service=App.Scws.GetWords&text=" + searchTitle + "&app_key=CEE4B8A091578B252AC4C92FB4E893C3&sign=CB7602F3AC922808AF5D475D8DA33302")
                 .tag("fenci")
@@ -302,6 +291,7 @@ public class FastSearchActivity extends BaseActivity {
 
                     @Override
                     public void onSuccess(Response<String> response) {
+                        if (!searchGate.accepts(requestId)) return;
                         String json = response.body();
                         quickSearchWord.clear();
                         try {
@@ -315,7 +305,7 @@ public class FastSearchActivity extends BaseActivity {
                             th.printStackTrace();
                         }
                         quickSearchWord.add(searchTitle);
-                        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, quickSearchWord));
+                        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, quickSearchWord, requestId));
                     }
 
                     @Override
@@ -355,13 +345,13 @@ public class FastSearchActivity extends BaseActivity {
             finishedCount = searchAdapter.getData().size();
             mSearchTitle.setText(String.format(getString(R.string.fs_results) + " : %d", finishedCount));
         }
-        if (event.type == RefreshEvent.TYPE_SEARCH_RESULT) {
+        if (event.type == RefreshEvent.TYPE_SEARCH_RESULT && searchGate.accepts(event.requestId)) {
             try {
                 searchData(event.obj == null ? null : (AbsXml) event.obj);
             } catch (Exception e) {
                 searchData(null);
             }
-        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_WORD) {
+        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_WORD && searchGate.accepts(event.requestId)) {
             if (event.obj != null) {
                 List<String> data = (List<String>) event.obj;
                 searchWordAdapter.setNewData(data);
@@ -373,7 +363,6 @@ public class FastSearchActivity extends BaseActivity {
         cancel();
         showLoading();
         this.searchTitle = title;
-        fenci();
         mGridView.setVisibility(View.INVISIBLE);
         mGridViewFilter.setVisibility(View.GONE);
         searchAdapter.setNewData(new ArrayList<>());
@@ -387,26 +376,21 @@ public class FastSearchActivity extends BaseActivity {
         finishedCount = 0;
 
         searchResult();
+        fenci(searchGate.token());
     }
 
-    private ExecutorService searchExecutorService = null;
     private final AtomicInteger allRunCount = new AtomicInteger(0);
 
     private void searchResult() {
-        try {
-            if (searchExecutorService != null) {
-                searchExecutorService.shutdownNow();
-                searchExecutorService = null;
-                JsLoader.stopAll();
-            }
-        } catch (Throwable th) {
-            th.printStackTrace();
-        } finally {
-            searchAdapter.setNewData(new ArrayList<>());
-            searchAdapterFilter.setNewData(new ArrayList<>());
-            allRunCount.set(0);
+        if (!searchGate.begin()) {
+            showEmpty();
+            return;
         }
-        searchExecutorService = AppExecutors.newSearchPool("fast-search");
+        final long requestId = searchGate.token();
+        final String title = searchTitle;
+        searchAdapter.setNewData(new ArrayList<>());
+        searchAdapterFilter.setNewData(new ArrayList<>());
+        allRunCount.set(0);
         List<SourceBean> searchRequestList = new ArrayList<>();
         searchRequestList.addAll(ApiConfig.get().getSourceBeanList());
         SourceBean home = ApiConfig.get().getHomeSourceBean();
@@ -431,16 +415,15 @@ public class FastSearchActivity extends BaseActivity {
         }
 
         for (String key : siteKey) {
-            searchExecutorService.execute(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        sourceViewModel.getSearch(key, searchTitle);
-                    } catch (Exception e) {
-
-                    }
+            if (!searchGate.execute(() -> {
+                if (!searchGate.accepts(requestId)) return;
+                try {
+                    sourceViewModel.getSearch(key, title, requestId);
+                } catch (Exception ignored) {
                 }
-            });
+            })) {
+                searchData(null);
+            }
         }
     }
 
@@ -505,22 +488,17 @@ public class FastSearchActivity extends BaseActivity {
     }
 
     private void cancel() {
+        searchGate.cancel();
         OkGo.getInstance().cancelTag("search");
+        OkGo.getInstance().cancelTag("fenci");
     }
 
     @Override
     protected void onDestroy() {
+        PlaybackResourceGuard.removeBackgroundListener(playbackExclusiveListener);
         super.onDestroy();
         cancel();
-        try {
-            if (searchExecutorService != null) {
-                searchExecutorService.shutdownNow();
-                searchExecutorService = null;
-                JsLoader.stopAll();
-            }
-        } catch (Throwable th) {
-            th.printStackTrace();
-        }
+        JsLoader.stopAll();
         EventBus.getDefault().unregister(this);
     }
 }
