@@ -1,31 +1,61 @@
-name: Test Build
+name: Build & Verify
 
 on:
-#  push:
-#    branches:
-#      - main
-#  pull_request:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "refactor/**"
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
-  build:
+  verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Build With Gradle
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Run Unit & Architecture Contract Tests
         run: |
           chmod +x gradlew
-          ./gradlew assemblerelease --build-cache --parallel --daemon --warning-mode all
-      - name: Prepare App
+          ./gradlew :app:testFullNormalDebugUnitTest --no-daemon --warning-mode all
+      - name: Verify Full & Lite Debug Compilation
+        run: |
+          ./gradlew :app:assembleFullNormalDebug :app:assembleLiteNormalDebug --build-cache --parallel --no-daemon
+
+  release_artifacts:
+    if: github.event_name == 'workflow_dispatch'
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Build Release APKs
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --build-cache --parallel --no-daemon --warning-mode all
+      - name: Prepare APKs
         run: |
           mkdir -p ${{ github.workspace }}/apk/
-          for file in `find ~ -name "*.apk" -print`; do
-            mv "$file" ${{ github.workspace }}/apk/
-          done
-      - name: Upload App To Artifact
-        uses: actions/upload-artifact@v3
+          find app/build/outputs/apk -name "*.apk" -exec mv {} ${{ github.workspace }}/apk/ \;
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
         with:
           name: com.github.tvbox.osc
           path: ${{ github.workspace }}/apk/*

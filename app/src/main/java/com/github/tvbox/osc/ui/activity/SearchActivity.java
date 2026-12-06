@@ -7,9 +7,6 @@ import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -43,10 +40,6 @@ import com.github.tvbox.osc.data.SearchPresenter;
 import com.github.tvbox.osc.event.InputMsgEvent;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
-import com.github.tvbox.osc.core.playback.M3u8AdRuleSet;
-import com.github.tvbox.osc.core.player.BackgroundTaskGate;
-import com.github.tvbox.osc.core.search.TitleNormalizer;
-import com.github.tvbox.osc.core.source.EarlyReturnSearchCoordinator;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.adapter.PinyinAdapter;
 import com.github.tvbox.osc.ui.adapter.SearchAdapter;
@@ -57,14 +50,12 @@ import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.ui.tv.QRCodeGen;
 import com.github.tvbox.osc.ui.tv.widget.CustomEditText;
 import com.github.tvbox.osc.ui.tv.widget.SearchKeyboard;
-import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.OfflinePinyinHelper;
-import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.SearchHelper;
+import com.github.tvbox.osc.util.SearchSessionController;
 import com.github.tvbox.osc.util.SettingsUtil;
-import com.github.tvbox.osc.util.SourceHealthManager;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -88,11 +79,8 @@ import org.jetbrains.annotations.NotNull;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import me.jessyan.autosize.utils.AutoSizeUtils;
 
@@ -185,13 +173,7 @@ public class SearchActivity extends BaseActivity {
         return rootView.getBottom() == r.bottom;
     }
 
-    private final BackgroundTaskGate searchGate = new BackgroundTaskGate(
-            () -> AppExecutors.newSearchPool("source"),
-            ExecutorService::shutdownNow,
-            PlaybackResourceGuard::isExclusive);
-    private final PlaybackResourceGuard.BackgroundListener playbackExclusiveListener = exclusive -> {
-        if (exclusive) cancel();
-    };
+    private final SearchSessionController searchController = new SearchSessionController("source", "search");
 
     private void initView() {
         EventBus.getDefault().register(this);
@@ -560,7 +542,6 @@ public class SearchActivity extends BaseActivity {
     private void initViewModel() {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
         searchPresenter = new SearchPresenter();
-        PlaybackResourceGuard.addBackgroundListener(playbackExclusiveListener);
     }
 
     /**
@@ -699,11 +680,11 @@ public class SearchActivity extends BaseActivity {
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void refresh(RefreshEvent event) {
-        if (event.type == RefreshEvent.TYPE_SEARCH_RESULT && searchGate.accepts(event.requestId)) {
+        if (event.type == RefreshEvent.TYPE_SEARCH_RESULT && searchController.accepts(event.requestId)) {
             try {
-                searchData(event.obj == null ? null : (AbsXml) event.obj);
+                searchController.onSourceResult(event.obj == null ? null : (AbsXml) event.obj);
             } catch (Exception e) {
-                searchData(null);
+                searchController.onSourceResult(null);
             }
         }
     }
@@ -722,28 +703,15 @@ public class SearchActivity extends BaseActivity {
         searchResult();
     }
 
-    private AtomicInteger allRunCount = new AtomicInteger(0);
-    private final Handler earlyReturnHandler = new Handler(Looper.getMainLooper());
-    private EarlyReturnSearchCoordinator earlyReturnCoordinator;
-    private Runnable earlyFlushRunnable;
-    private final List<Movie.Video> pendingSearchBatch = new ArrayList<>();
-
     private void searchResult() {
-        if (!searchGate.begin()) {
-            showEmpty();
-            return;
-        }
-        final long requestId = searchGate.token();
         final String title = searchTitle;
         searchAdapter.setNewData(new ArrayList<>());
-        allRunCount.set(0);
 
         List<SourceBean> searchRequestList = new ArrayList<>();
-
-        boolean equals = this.sKey.equals("filter__home");
-        if (equals) {
+        boolean filterHome = "filter__home".equals(this.sKey);
+        if (filterHome) {
             SourceBean home = ApiConfig.get().getHomeSourceBean();
-            if (home.isSearchable()) {
+            if (home != null && home.isSearchable()) {
                 searchRequestList.add(home);
             } else {
                 Toast.makeText(mContext, "当前源不支持搜索,自动切换到全局搜索", Toast.LENGTH_SHORT).show();
@@ -753,44 +721,45 @@ public class SearchActivity extends BaseActivity {
             searchRequestList.addAll(ApiConfig.get().getSourceBeanList());
             SourceBean home = ApiConfig.get().getHomeSourceBean();
             searchRequestList.remove(home);
-            searchRequestList.add(0, home);
+            if (home != null) searchRequestList.add(0, home);
         } else {
             searchRequestList.add(ApiConfig.get().getSource(sKey));
         }
 
-        ArrayList<String> candidateKeys = new ArrayList<>();
-        for (SourceBean bean : searchRequestList) {
-            if (bean == null || !bean.isSearchable()) {
-                continue;
-            }
-            if (!equals && mCheckSources != null && !mCheckSources.containsKey(bean.getKey())) {
-                continue;
-            }
-            candidateKeys.add(bean.getKey());
-        }
-        List<String> siteKey = SourceHealthManager.selectHealthyOrFallback(candidateKeys, title);
-        allRunCount.set(siteKey.size());
-        pendingSearchBatch.clear();
-        earlyReturnCoordinator = new EarlyReturnSearchCoordinator(siteKey.size());
-        if (siteKey.size() <= 0) {
+        List<String> siteKey = SearchSessionController.selectHealthySources(
+                searchRequestList, filterHome ? null : mCheckSources, false, title);
+        if (siteKey.isEmpty()) {
             Toast.makeText(mContext, getString(R.string.search_site), Toast.LENGTH_SHORT).show();
-            //showEmpty();
             return;
         }
 
-        for (String key : siteKey) {
-            if (!searchGate.execute(() -> {
-                if (searchGate.accepts(requestId)) sourceViewModel.getSearch(key, title, requestId);
-            })) {
-                searchData(null);
-            }
-        }
-    }
+        long reqId = searchController.start(title, siteKey, false, null, null,
+                (key, query, requestId) -> sourceViewModel.getSearch(key, query, requestId),
+                new SearchSessionController.ResultListener() {
+                    @Override
+                    public void onValidSourceItems(List<Movie.Video> validItems) {
+                        // SearchActivity renders items via initial flush and late append.
+                    }
 
-    private void clearEarlyFlushTimer() {
-        if (earlyFlushRunnable != null) {
-            earlyReturnHandler.removeCallbacks(earlyFlushRunnable);
-            earlyFlushRunnable = null;
+                    @Override
+                    public void onInitialFlush(List<Movie.Video> rankedBatch) {
+                        revealAndSetResults(rankedBatch);
+                    }
+
+                    @Override
+                    public void onLateAppend(List<Movie.Video> additionalItems) {
+                        searchAdapter.addData(additionalItems);
+                    }
+
+                    @Override
+                    public void onAllFinished(boolean anyResultsDelivered) {
+                        if (!anyResultsDelivered && searchAdapter.getData().isEmpty()) {
+                            showEmpty();
+                        }
+                    }
+                });
+        if (reqId == 0L) {
+            showEmpty();
         }
     }
 
@@ -803,91 +772,14 @@ public class SearchActivity extends BaseActivity {
         mGridView.setVisibility(View.VISIBLE);
     }
 
-    private void flushPendingSearchBatch() {
-        if (pendingSearchBatch.isEmpty()) return;
-        List<Movie.Video> batch = new ArrayList<>(pendingSearchBatch);
-        pendingSearchBatch.clear();
-        Collections.sort(batch, new Comparator<Movie.Video>() {
-            @Override
-            public int compare(Movie.Video a, Movie.Video b) {
-                return Double.compare(
-                        SourceHealthManager.score(b == null ? null : b.sourceKey),
-                        SourceHealthManager.score(a == null ? null : a.sourceKey));
-            }
-        });
-        if (searchAdapter.getData().size() > 0) {
-            searchAdapter.addData(batch);
-        } else {
-            revealAndSetResults(batch);
-        }
-    }
-
-    private void searchData(AbsXml absXml) {
-        List<Movie.Video> data = new ArrayList<>();
-        if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
-            for (Movie.Video video : absXml.movie.videoList) {
-                if (video == null) continue;
-                if (TitleNormalizer.isAdultContent(video.type, video.name)) continue;
-                if (M3u8AdRuleSet.getActive().isExcludedRecord(video.sourceKey, null, video.id)) continue;
-                data.add(video);
-            }
-        }
-
-        boolean alreadyFlushed = earlyReturnCoordinator == null || earlyReturnCoordinator.isEarlyFlushed();
-        long flushDelay = earlyReturnCoordinator == null
-                ? 0L
-                : earlyReturnCoordinator.onSourceCompleted(data.size(), SystemClock.elapsedRealtime());
-
-        if (alreadyFlushed) {
-            if (!data.isEmpty()) {
-                if (searchAdapter.getData().size() > 0) {
-                    searchAdapter.addData(data);
-                } else {
-                    revealAndSetResults(data);
-                }
-            }
-        } else {
-            pendingSearchBatch.addAll(data);
-            if (flushDelay == 0L) {
-                clearEarlyFlushTimer();
-                flushPendingSearchBatch();
-            } else if (flushDelay > 0L && earlyFlushRunnable == null) {
-                final long expectedToken = searchGate.token();
-                earlyFlushRunnable = () -> {
-                    earlyFlushRunnable = null;
-                    if (!searchGate.accepts(expectedToken)) return;
-                    if (earlyReturnCoordinator != null && earlyReturnCoordinator.markEarlyFlushed()) {
-                        flushPendingSearchBatch();
-                    }
-                };
-                earlyReturnHandler.postDelayed(earlyFlushRunnable, flushDelay);
-            }
-        }
-
-        int count = allRunCount.decrementAndGet();
-        if (count <= 0) {
-            clearEarlyFlushTimer();
-            flushPendingSearchBatch();
-            if (searchAdapter.getData().size() <= 0) {
-                showEmpty();
-            }
-            cancel();
-        }
-    }
-
     private void cancel() {
-        clearEarlyFlushTimer();
-        earlyReturnCoordinator = null;
-        pendingSearchBatch.clear();
-        searchGate.cancel();
-        OkGo.getInstance().cancelTag("search");
+        searchController.cancel();
     }
 
     @Override
     protected void onDestroy() {
-        PlaybackResourceGuard.removeBackgroundListener(playbackExclusiveListener);
+        searchController.destroy();
         super.onDestroy();
-        cancel();
         JsLoader.stopAll();
         EventBus.getDefault().unregister(this);
     }

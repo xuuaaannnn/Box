@@ -29,12 +29,15 @@ public class PlaybackWatchdogContractTest {
         assertFalse(watchdog.contains("position > 0) {\n            markFirstFrame"));
         assertTrue(base.contains("mMediaPlayer == eventPlayer"));
         assertTrue(base.contains("renderedFirstFrameListener.onRenderedFirstFrame()"));
+        String engine = read("src/main/java/com/github/tvbox/osc/player/session/VodPlaybackEngine.java");
+        assertTrue(engine.contains("setRenderedFirstFrameListener"));
+        assertTrue(engine.contains("PlaybackResourceGuard.switchPlayback"));
         for (String host : new String[]{"PlayActivity", "PlayFragment"}) {
             String path = "src/main/java/com/github/tvbox/osc/ui/" +
                     (host.equals("PlayActivity") ? "activity/" : "fragment/") + host + ".java";
             String source = read(path);
-            assertTrue(source.contains("setRenderedFirstFrameListener"));
-            assertTrue(source.contains("PlaybackResourceGuard.switchPlayback"));
+            assertTrue(source.contains("new VodPlaybackEngine("));
+            assertTrue(source.contains("engine.attachViews("));
         }
     }
 
@@ -85,11 +88,13 @@ public class PlaybackWatchdogContractTest {
         int baseEnd = base.indexOf("public void stopPlay()", baseStart);
         assertTrue(baseStart >= 0 && baseEnd > baseStart);
         assertFalse(base.substring(baseStart, baseEnd).contains("renderedFirstFrameListener"));
+        String engine = read("src/main/java/com/github/tvbox/osc/player/session/VodPlaybackEngine.java");
+        assertTrue(engine.contains("setAudioPlaybackStartedListener"));
+        assertTrue(engine.contains("playbackWatchdog.onAudioPlaybackStarted()"));
         for (String host : new String[]{"PlayActivity", "PlayFragment"}) {
             String source = read("src/main/java/com/github/tvbox/osc/ui/"
                     + (host.equals("PlayActivity") ? "activity/" : "fragment/") + host + ".java");
-            assertTrue(source.contains("setAudioPlaybackStartedListener"));
-            assertTrue(source.contains("playbackWatchdog.onAudioPlaybackStarted()"));
+            assertTrue(source.contains("new VodPlaybackEngine("));
         }
     }
 

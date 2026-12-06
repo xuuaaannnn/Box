@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.ImageButton;
 import android.widget.TextView;
@@ -53,13 +54,10 @@ import org.greenrobot.eventbus.ThreadMode;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
-import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 
 import me.jessyan.autosize.utils.AutoSizeUtils;
 
@@ -76,12 +74,11 @@ public class DriveActivity extends BaseActivity {
     private AbstractDriveViewModel viewModel = null;
     private AbstractDriveViewModel backupViewModel = null;
     private int sortType = 0;
-    private View footLoading;
     private boolean isInSearch = false;
 
     private boolean delMode = false;
 
-    private Handler mHandler = new Handler();
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
 
     @Override
     protected int getLayoutResID() {
@@ -101,8 +98,6 @@ public class DriveActivity extends BaseActivity {
         this.mGridView = findViewById(R.id.mGridView);
         this.btnRemoveServer = findViewById(R.id.btnRemoveServer);
         this.btnSort = findViewById(R.id.btnSort);
-        footLoading = getLayoutInflater().inflate(R.layout.item_search_lite, null);
-        footLoading.findViewById(R.id.tvName).setVisibility(View.GONE);
         this.btnRemoveServer.setColorFilter(ContextCompat.getColor(mContext, R.color.color_FFFFFF));
         this.btnRemoveServer.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -178,26 +173,29 @@ public class DriveActivity extends BaseActivity {
         this.adapter.bindToRecyclerView(this.mGridView);
         this.mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
             public void onItemPreSelected(TvRecyclerView tvRecyclerView, View view, int position) {
-                if (position >= 0)
+                if (position >= 0 && position < adapter.getData().size())
                     adapter.getData().get(position).isSelected = false;
             }
 
             public void onItemSelected(TvRecyclerView tvRecyclerView, View view, int position) {
-                if (position >= 0)
+                if (position >= 0 && position < adapter.getData().size())
                     adapter.getData().get(position).isSelected = true;
             }
 
             @Override
             public void onItemClick(TvRecyclerView parent, View itemView, int position) {
                 if (delMode) {
-                    DriveFolderFile selectedDrive = drives.get(position);
-                    RoomDataManger.deleteDrive(selectedDrive.getDriveData().getId());
-                    EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_DRIVE_REFRESH));
+                    if (drives != null && position >= 0 && position < drives.size()) {
+                        DriveFolderFile selectedDrive = drives.get(position);
+                        RoomDataManger.deleteDrive(selectedDrive.getDriveData().getId());
+                        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_DRIVE_REFRESH));
+                    }
                     return;
                 }
+                DriveFolderFile selectedItem = DriveActivity.this.adapter.getItem(position);
+                if (selectedItem == null) return;
                 btnAddServer.setVisibility(View.GONE);
                 btnRemoveServer.setVisibility(View.GONE);
-                DriveFolderFile selectedItem = DriveActivity.this.adapter.getItem(position);
 
                 if ((selectedItem == selectedItem.parentFolder || selectedItem.parentFolder == null) && selectedItem.name == null) {
                     returnPreviousFolder();
@@ -320,22 +318,6 @@ public class DriveActivity extends BaseActivity {
         dialog.show();
     }
 
-    private Comparator<DriveFolderFile> sortComparator = new Comparator<DriveFolderFile>() {
-        @Override
-        public int compare(DriveFolderFile o1, DriveFolderFile o2) {
-            switch (sortType) {
-                case 1:
-                    return Collator.getInstance(Locale.CHINESE).compare(o2.name.toUpperCase(Locale.CHINESE), o1.name.toUpperCase(Locale.CHINESE));
-                case 2:
-                    return Long.compare(o1.lastModifiedDate, o2.lastModifiedDate);
-                case 3:
-                    return Long.compare(o2.lastModifiedDate, o1.lastModifiedDate);
-                default:
-                    return Collator.getInstance(Locale.CHINESE).compare(o1.name.toUpperCase(Locale.CHINESE), o2.name.toUpperCase(Locale.CHINESE));
-            }
-        }
-    };
-
     private void openFilePicker() {
         if (delMode)
             toggleDelMode();
@@ -442,35 +424,32 @@ public class DriveActivity extends BaseActivity {
         String path = viewModel.loadData(new AbstractDriveViewModel.LoadDataCallback() {
             @Override
             public void callback(List<DriveFolderFile> list, boolean alreadyHasChildren) {
-                mHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        showSuccess();
-                        if (alreadyHasChildren) {
-                            adapter.setNewData(viewModel.getCurrentDriveNote().getChildren());
-                            setSelectedItem(viewModel.getCurrentDriveNote().getChildren());
-                        } else {
-                            adapter.setNewData(viewModel.getCurrentDriveNote().getChildren());
-                            mHandler.postDelayed(new Runnable() {
-                                @Override
-                                public void run() {
-                                    mGridView.setSelection(0);
-                                }
-                            }, 50);
-                        }
+                mHandler.post(() -> {
+                    if (isFinishing() || isDestroyed() || viewModel == null || viewModel.getCurrentDriveNote() == null) {
+                        return;
+                    }
+                    showSuccess();
+                    List<DriveFolderFile> children = viewModel.getCurrentDriveNote().getChildren();
+                    adapter.setNewData(children);
+                    if (alreadyHasChildren) {
+                        setSelectedItem(children);
+                    } else {
+                        mHandler.postDelayed(() -> {
+                            if (!isFinishing() && !isDestroyed()) {
+                                mGridView.setSelection(0);
+                            }
+                        }, 50);
                     }
                 });
             }
 
             @Override
             public void fail(String message) {
-                showSuccess();
-                viewModel = null;
-                mHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        Toast.makeText(mContext, message, Toast.LENGTH_SHORT).show();
-                    }
+                mHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    showSuccess();
+                    viewModel = null;
+                    Toast.makeText(mContext, message, Toast.LENGTH_SHORT).show();
                 });
             }
         });
@@ -539,6 +518,8 @@ public class DriveActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        cancel();
+        mHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
         EventBus.getDefault().unregister(this);
     }

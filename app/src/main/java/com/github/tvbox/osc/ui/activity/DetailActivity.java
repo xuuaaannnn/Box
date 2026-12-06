@@ -43,11 +43,8 @@ import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.bean.VodSeriesGroup;
 import com.github.tvbox.osc.cache.RoomDataManger;
 import com.github.tvbox.osc.core.history.HistoryRepository;
-import com.github.tvbox.osc.core.playback.M3u8AdRuleSet;
-import com.github.tvbox.osc.core.player.BackgroundTaskGate;
-import com.github.tvbox.osc.core.search.TitleNormalizer;
+import com.github.tvbox.osc.core.vod.EpisodeGroupPartitioner;
 import com.github.tvbox.osc.event.RefreshEvent;
-import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.server.PlayService;
 import com.github.tvbox.osc.ui.adapter.SeriesAdapter;
@@ -63,13 +60,10 @@ import com.github.tvbox.osc.util.FeatureFlags;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.ImgUtil;
 import com.github.tvbox.osc.util.SearchHelper;
-import com.github.tvbox.osc.util.SourceHealthManager;
+import com.github.tvbox.osc.util.SearchSessionController;
 import com.github.tvbox.osc.util.SubtitleHelper;
 import com.github.tvbox.osc.util.thunder.Thunder;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.AbsCallback;
 import com.lzy.okgo.model.Response;
@@ -86,8 +80,6 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-
-import java.util.concurrent.ExecutorService;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -146,13 +138,7 @@ public class DetailActivity extends BaseActivity {
     private String preFlag = "";
     private String searchTitle = "";
     private final List<String> quickSearchWord = new ArrayList<>();
-    private final BackgroundTaskGate quickSearchGate = new BackgroundTaskGate(
-            () -> AppExecutors.newSearchPool("detail-search"),
-            ExecutorService::shutdownNow,
-            PlaybackResourceGuard::isExclusive);
-    private final PlaybackResourceGuard.BackgroundListener playbackExclusiveListener = exclusive -> {
-        if (exclusive) cancelQuickSearch();
-    };
+    private final SearchSessionController quickSearchController = new SearchSessionController("detail-search", "quick_search");
     private SeriesGroupAdapter seriesGroupAdapter;
     private List<List<VodInfo.VodSeries>> uu;
     private int GroupCount;
@@ -590,115 +576,67 @@ public class DetailActivity extends BaseActivity {
 
     private void refreshList() {
         try {
-            if (vodInfo.seriesMap.get(vodInfo.playFlag).size() <= vodInfo.getplayIndex()) {
-                vodInfo.playIndex = 0;
-            }
-            if (vodInfo.seriesMap.get(vodInfo.playFlag) != null) {
-                int playIndex = this.vodInfo.getplayIndex();
-                if (vodInfo.seriesMap.get(vodInfo.playFlag).size() >= playIndex) {
-                    vodInfo.seriesMap.get(vodInfo.playFlag).get(playIndex).selected = true;
-                } else {
-                    // 到了这里说明当前选中的播放源总播放集数 小于 上次选中的播放源的总集数
-                    vodInfo.playGroup = 0;
-                }
-            }
-
             List<VodInfo.VodSeries> list = vodInfo.seriesMap.get(vodInfo.playFlag);
+            if (list == null || list.isEmpty()) return;
+
             int index = 0;
             for (VodInfo.VodSeries vodSeries : list) {
                 index++;
+                vodSeries.selected = false;
                 if (TextUtils.isEmpty(vodSeries.name)) {
-                    if (list.size() == 1) {
-                        vodSeries.name = vodInfo.name;
-                    }
-                    if (TextUtils.isEmpty(vodSeries.name)) {
-                        vodSeries.name = "" + index;
-                    }
+                    vodSeries.name = list.size() == 1 ? vodInfo.name : String.valueOf(index);
                 }
             }
 
             // Dynamic series list width
             Paint pFont = new Paint();
-            //List<VodInfo.VodSeries> list = vodInfo.seriesMap.get(vodInfo.playFlag);
             int listSize = list.size();
             int w = 1;
             for (int i = 0; i < listSize; ++i) {
                 String name = list.get(i).name;
-                if (w < (int) pFont.measureText(name)) {
-                    w = (int) pFont.measureText(name);
-                }
+                int measured = (int) pFont.measureText(name);
+                if (w < measured) w = measured;
             }
             w += 32;
             int screenWidth = getWindowManager().getDefaultDisplay().getWidth() / 3;
-            int offset = screenWidth / w;
-            if (offset <= 2) offset = 2;
-            if (offset > 6) offset = 6;
+            int offset = Math.max(2, Math.min(6, screenWidth / w));
             mGridViewLayoutMgr.setSpanCount(offset);
 
-            List<VodSeriesGroup> seriesGroupList = getSeriesGroupList();
+            EpisodeGroupPartitioner.Partition<VodInfo.VodSeries> partition =
+                    EpisodeGroupPartitioner.partition(list, vodInfo.reverseSort, vodInfo.getplayIndex());
+            GroupCount = partition.groupSize;
+            vodInfo.playGroupCount = partition.groupSize;
+            GroupIndex = partition.activeGroupIndex;
+            vodInfo.playGroup = partition.activeGroupIndex;
+            vodInfo.playIndex = partition.activeIndexInGroup;
+            list.get(partition.activeAbsoluteIndex).selected = true;
+
+            List<VodSeriesGroup> seriesGroupList = buildSeriesGroupList(partition);
+            if (seriesGroupList.isEmpty()) return;
             seriesGroupList.get(vodInfo.playGroup).selected = true;
             seriesGroupAdapter.setNewData(seriesGroupList);
             seriesAdapter.setNewData(uu.get(vodInfo.playGroup));
 
-            mGridView.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    mGridView.scrollToPosition(vodInfo.playGroup);
-                    mSeriesGroupView.scrollToPosition(vodInfo.playGroup);
-                }
+            mGridView.postDelayed(() -> {
+                mGridView.scrollToPosition(vodInfo.playIndex);
+                mSeriesGroupView.scrollToPosition(vodInfo.playGroup);
             }, 100);
         } catch (Exception e) {
             e.printStackTrace();
         }
     }
 
-    private List<VodSeriesGroup> getSeriesGroupList() {
-        List<VodSeriesGroup> arrayList = new ArrayList<>();
+    private List<VodSeriesGroup> buildSeriesGroupList(EpisodeGroupPartitioner.Partition<VodInfo.VodSeries> partition) {
+        List<VodSeriesGroup> arrayList = new ArrayList<>(partition.groups.size());
         if (uu != null) {
             uu.clear();
         } else {
             uu = new ArrayList<>();
         }
-        try {
-            List<VodInfo.VodSeries> vodSeries = vodInfo.seriesMap.get(vodInfo.playFlag);
-            int size = vodSeries.size();
-            GroupCount = size > 2500.0d ? 300 : size > 1500.0d ? 200 : size > 1000.0d ? 150 : size > 500.0d ? 100 : size > 300.0d ? 50 : size > 100.0d ? 30 : 20;
-            vodInfo.playGroupCount = GroupCount;
-            GroupIndex = (int) Math.floor(vodInfo.getplayIndex() / (GroupCount + 0.0f));
-            if (GroupIndex < 0) {
-                GroupIndex = 0;
-            }
-            int Groups = (int) Math.ceil(size / (GroupCount + 0.0f));
-            for (int i = 0; i < Groups; i++) {
-                mSeriesGroupView.setVisibility(View.VISIBLE);
-                int s = (i * GroupCount) + 1;
-                int e = (i + 1) * GroupCount;
-                int name_s = s;
-                int name_e = e;
-                if (vodInfo.reverseSort) {
-                    name_s = size - i * GroupCount;
-                    name_e = size - (i + 1) * GroupCount;
-                }
-                List<VodInfo.VodSeries> info = new ArrayList<>();
-                if (e < size) {
-                    for (int j = s - 1; j < e; j++) {
-                        info.add(vodSeries.get(j));
-                    }
-                    arrayList.add(new VodSeriesGroup(name_s + "-" + name_e));
-                } else {
-                    for (int j = s - 1; j < size; j++) {
-                        info.add(vodSeries.get(j));
-                    }
-                    if (vodInfo.reverseSort) {
-                        arrayList.add(new VodSeriesGroup(name_s + "-" + 1));
-                    } else {
-                        arrayList.add(new VodSeriesGroup(name_s + "-" + size));
-                    }
-                }
-                uu.add(info);
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
+        for (EpisodeGroupPartitioner.Group<VodInfo.VodSeries> group : partition.groups) {
+            mSeriesGroupView.setVisibility(View.VISIBLE);
+            arrayList.add(new VodSeriesGroup(group.label));
+            uu.add(group.items);
         }
         return arrayList;
     }
@@ -719,7 +657,6 @@ public class DetailActivity extends BaseActivity {
     }
 
     private void initViewModel() {
-        PlaybackResourceGuard.addBackgroundListener(playbackExclusiveListener);
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
         sourceViewModel.detailResult.observe(this, new Observer<AbsXml>() {
             @Override
@@ -874,16 +811,20 @@ public class DetailActivity extends BaseActivity {
     public void refresh(RefreshEvent event) {
         if (event.type == RefreshEvent.TYPE_REFRESH) {
             if (event.obj != null) {
-                if (event.obj instanceof Integer) {
+                if (event.obj instanceof Integer && GroupCount > 0 && uu != null && !uu.isEmpty()) {
                     int index = (int) event.obj;
-                    int mGroupIndex = (int) Math.floor(index / (GroupCount + 0.0f));
+                    int mGroupIndex = EpisodeGroupPartitioner.clampGroupIndex(index, GroupCount, uu.size());
                     boolean changeGroup = false;
                     if (mGroupIndex != GroupIndex) {
                         changeGroup = true;
-                        seriesAdapter.getData().get(vodInfo.playIndex).selected = false;
-                        seriesAdapter.notifyItemChanged(vodInfo.playIndex);
-                        seriesGroupAdapter.getData().get(GroupIndex).selected = false;
-                        seriesGroupAdapter.notifyItemChanged(GroupIndex);
+                        if (vodInfo.playIndex >= 0 && vodInfo.playIndex < seriesAdapter.getData().size()) {
+                            seriesAdapter.getData().get(vodInfo.playIndex).selected = false;
+                            seriesAdapter.notifyItemChanged(vodInfo.playIndex);
+                        }
+                        if (GroupIndex >= 0 && GroupIndex < seriesGroupAdapter.getData().size()) {
+                            seriesGroupAdapter.getData().get(GroupIndex).selected = false;
+                            seriesGroupAdapter.notifyItemChanged(GroupIndex);
+                        }
                         seriesGroupAdapter.getData().get(mGroupIndex).selected = true;
                         seriesGroupAdapter.notifyItemChanged(mGroupIndex);
                         seriesAdapter.setNewData(uu.get(mGroupIndex));
@@ -891,15 +832,17 @@ public class DetailActivity extends BaseActivity {
                         mSeriesGroupView.scrollToPosition(mGroupIndex);
                     }
                     if (index != vodInfo.getplayIndex()) {
-                        if (!changeGroup) {
+                        if (!changeGroup && vodInfo.playIndex >= 0 && vodInfo.playIndex < seriesAdapter.getData().size()) {
                             seriesAdapter.getData().get(vodInfo.playIndex).selected = false;
                             seriesAdapter.notifyItemChanged(vodInfo.playIndex);
                         }
                         vodInfo.playIndex = index % GroupCount;
-                        vodInfo.playGroup = index / GroupCount;
-                        seriesAdapter.getData().get(vodInfo.playIndex).selected = true;
-                        seriesAdapter.notifyItemChanged(vodInfo.playIndex);
-                        mGridView.scrollToPosition(vodInfo.playIndex);
+                        vodInfo.playGroup = mGroupIndex;
+                        if (vodInfo.playIndex >= 0 && vodInfo.playIndex < seriesAdapter.getData().size()) {
+                            seriesAdapter.getData().get(vodInfo.playIndex).selected = true;
+                            seriesAdapter.notifyItemChanged(vodInfo.playIndex);
+                            mGridView.scrollToPosition(vodInfo.playIndex);
+                        }
                         //保存历史
                         insertVod(firstsourceKey, vodInfo);
                     }
@@ -920,11 +863,11 @@ public class DetailActivity extends BaseActivity {
                 String word = (String) event.obj;
                 switchSearchWord(word);
             }
-        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_RESULT && quickSearchGate.accepts(event.requestId)) {
+        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_RESULT && quickSearchController.accepts(event.requestId)) {
             try {
-                searchData(event.obj == null ? null : (AbsXml) event.obj);
+                quickSearchController.onSourceResult(event.obj == null ? null : (AbsXml) event.obj);
             } catch (Exception e) {
-                searchData(null);
+                quickSearchController.onSourceResult(null);
             }
         }
     }
@@ -945,10 +888,8 @@ public class DetailActivity extends BaseActivity {
                             public String convertResponse(okhttp3.Response response) throws Throwable {
                                 if (response.body() != null) {
                                     return response.body().string();
-                                } else {
-                                    Toast.makeText(DetailActivity.this, "推送失败，填的地址可能不对", Toast.LENGTH_SHORT).show();
-                                    throw new IllegalStateException("网络请求错误");
                                 }
+                                throw new IllegalStateException("网络请求错误");
                             }
 
                             @Override
@@ -988,109 +929,53 @@ public class DetailActivity extends BaseActivity {
         searchTitle = mVideo.name;
         quickSearchData.clear();
         quickSearchWord.add(searchTitle);
-        searchResult();
-        final long requestId = quickSearchGate.token();
-        final String title = searchTitle;
-        if (requestId == 0) return;
-        // 优先提供本地分词结果，避免第三方分词接口超时影响换源
-        List<String> localWords = TitleNormalizer.tokenizeLocal(title);
-        if (!localWords.isEmpty()) {
+        long requestId = searchResult();
+        if (requestId == 0L) return;
+        quickSearchController.fetchTokensAsync(searchTitle, requestId, (tokens, tokenReqId) -> {
             quickSearchWord.clear();
-            quickSearchWord.addAll(localWords);
+            quickSearchWord.addAll(tokens);
             EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, new ArrayList<>(quickSearchWord)));
-        }
-        // 分词
-        OkGo.<String>get("https://api.yesapi.cn/?service=App.Scws.GetWords&text=" + searchTitle + "&app_key=CEE4B8A091578B252AC4C92FB4E893C3&sign=CB7602F3AC922808AF5D475D8DA33302")
-                .tag("fenci")
-                .execute(new AbsCallback<String>() {
+        });
+    }
+
+    private long searchResult() {
+        final String title = searchTitle;
+        List<SourceBean> searchRequestList = new ArrayList<>(ApiConfig.get().getSourceBeanList());
+        SourceBean home = ApiConfig.get().getHomeSourceBean();
+        searchRequestList.remove(home);
+        if (home != null) searchRequestList.add(0, home);
+
+        List<String> siteKey = SearchSessionController.selectHealthySources(
+                searchRequestList, mCheckSources, true, title);
+        return quickSearchController.start(title, siteKey, false, sourceKey, vodId,
+                (key, query, requestId) -> sourceViewModel.getQuickSearch(key, query, requestId),
+                new SearchSessionController.ResultListener() {
                     @Override
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                        if (response.body() != null) {
-                            return response.body().string();
-                        } else {
-                            throw new IllegalStateException("网络请求错误");
-                        }
+                    public void onValidSourceItems(List<Movie.Video> validItems) {
+                        // Detail quick search dispatches ranked batches to QuickSearchDialog.
                     }
 
                     @Override
-                    public void onSuccess(Response<String> response) {
-                        if (!quickSearchGate.accepts(requestId)) return;
-                        String json = response.body();
-                        quickSearchWord.clear();
-                        try {
-                            JsonObject resJson = JsonParser.parseString(json).getAsJsonObject();
-                            JsonElement wordsJson = resJson.get("data").getAsJsonObject().get("words");
-
-                            for (JsonElement je : wordsJson.getAsJsonArray()) {
-                                quickSearchWord.add(je.getAsJsonObject().get("word").getAsString());
-                            }
-                        } catch (Throwable th) {
-                            th.printStackTrace();
-                        }
-                        quickSearchWord.add(title);
-                        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, quickSearchWord));
+                    public void onInitialFlush(List<Movie.Video> rankedBatch) {
+                        quickSearchData.addAll(rankedBatch);
+                        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH, rankedBatch));
                     }
 
                     @Override
-                    public void onError(Response<String> response) {
-                        super.onError(response);
+                    public void onLateAppend(List<Movie.Video> additionalItems) {
+                        quickSearchData.addAll(additionalItems);
+                        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH, additionalItems));
+                    }
+
+                    @Override
+                    public void onAllFinished(boolean anyResultsDelivered) {
+                        // QuickSearchDialog keeps accumulated items.
                     }
                 });
     }
 
-    private void searchResult() {
-        if (!quickSearchGate.begin()) return;
-        final long requestId = quickSearchGate.token();
-        final String title = searchTitle;
-        List<SourceBean> searchRequestList = new ArrayList<>();
-        searchRequestList.addAll(ApiConfig.get().getSourceBeanList());
-        SourceBean home = ApiConfig.get().getHomeSourceBean();
-        searchRequestList.remove(home);
-        searchRequestList.add(0, home);
-
-        ArrayList<String> candidateKeys = new ArrayList<>();
-        for (SourceBean bean : searchRequestList) {
-            if (bean == null || !bean.isSearchable() || !bean.isQuickSearch()) {
-                continue;
-            }
-            if (mCheckSources != null && !mCheckSources.containsKey(bean.getKey())) {
-                continue;
-            }
-            candidateKeys.add(bean.getKey());
-        }
-        List<String> siteKey = SourceHealthManager.selectHealthyOrFallback(candidateKeys, title);
-        for (String key : siteKey) {
-            quickSearchGate.execute(() -> {
-                if (quickSearchGate.accepts(requestId)) {
-                    sourceViewModel.getQuickSearch(key, title, requestId);
-                }
-            });
-        }
-    }
-
     private void cancelQuickSearch() {
-        quickSearchGate.cancel();
-        OkGo.getInstance().cancelTag("quick_search");
-        OkGo.getInstance().cancelTag("fenci");
-    }
-
-    private void searchData(AbsXml absXml) {
-        if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
-            List<Movie.Video> data = new ArrayList<>();
-            for (Movie.Video video : absXml.movie.videoList) {
-                if (video == null) continue;
-                // 去除当前相同的影片、成人栏目与硬编码广告黑名单
-                if (video.sourceKey.equals(sourceKey) && video.id.equals(vodId))
-                    continue;
-                if (TitleNormalizer.isAdultContent(video.type, video.name))
-                    continue;
-                if (M3u8AdRuleSet.getActive().isExcludedRecord(video.sourceKey, null, video.id))
-                    continue;
-                data.add(video);
-            }
-            quickSearchData.addAll(data);
-            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH, data));
-        }
+        quickSearchController.cancel();
     }
 
     private void insertVod(String sourceKey, VodInfo vodInfo) {
@@ -1116,10 +1001,18 @@ public class DetailActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
-        PlaybackResourceGuard.removeBackgroundListener(playbackExclusiveListener);
+        quickSearchController.destroy();
         if (historyRepository != null) {
             historyRepository.close();
             historyRepository = null;
+        }
+        if (pipActionReceiver != null) {
+            try {
+                unregisterReceiver(pipActionReceiver);
+            } catch (IllegalArgumentException ignored) {
+                // Receiver already unregistered.
+            }
+            pipActionReceiver = null;
         }
         super.onDestroy();
         // 注销广播接收器
@@ -1127,7 +1020,6 @@ public class DetailActivity extends BaseActivity {
             unregisterReceiver(mHomeKeyReceiver);
             mHomeKeyReceiver = null;
         }
-        cancelQuickSearch();
         OkGo.getInstance().cancelTag("detail");
         OkGo.getInstance().cancelTag("pushVod");
         EventBus.getDefault().unregister(this);
@@ -1283,19 +1175,6 @@ public class DetailActivity extends BaseActivity {
         }
         return super.dispatchKeyEvent(event);
     }
-
-    // takagen99 : Commented out to allow monitor Click Event
-    //@Override
-    //public boolean dispatchTouchEvent(MotionEvent ev) {
-    //    if (showPreview && !fullWindows) {
-    //        Rect editTextRect = new Rect();
-    //        llPlayerFragmentContainerBlock.getHitRect(editTextRect);
-    //        if (editTextRect.contains((int) ev.getX(), (int) ev.getY())) {
-    //            return true;
-    //        }
-    //    }
-    //    return super.dispatchTouchEvent(ev);
-    //}
 
     public void toggleFullPreview() {
         if (windowsPreview == null) {

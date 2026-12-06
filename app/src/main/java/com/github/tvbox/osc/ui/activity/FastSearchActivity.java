@@ -2,9 +2,6 @@ package com.github.tvbox.osc.ui.activity;
 
 import android.content.Intent;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.view.View;
 import android.view.animation.BounceInterpolator;// 添加选中放大效果
 import android.widget.LinearLayout;
@@ -25,27 +22,14 @@ import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
-import com.github.tvbox.osc.core.playback.M3u8AdRuleSet;
-import com.github.tvbox.osc.core.player.BackgroundTaskGate;
-import com.github.tvbox.osc.core.search.SearchAggregator;
-import com.github.tvbox.osc.core.search.TitleNormalizer;
-import com.github.tvbox.osc.core.source.EarlyReturnSearchCoordinator;
 import com.github.tvbox.osc.ui.adapter.FastListAdapter;
 import com.github.tvbox.osc.ui.adapter.FastSearchAdapter;
 import com.github.tvbox.osc.ui.adapter.SearchWordAdapter;
-import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.LowEndProfile;
-import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.SearchHelper;
-import com.github.tvbox.osc.util.SourceHealthManager;
+import com.github.tvbox.osc.util.SearchSessionController;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import com.lzy.okgo.OkGo;
-import com.lzy.okgo.callback.AbsCallback;
-import com.lzy.okgo.model.Response;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7GridLayoutManager;
 import com.owen.tvrecyclerview.widget.V7LinearLayoutManager;
@@ -57,8 +41,6 @@ import org.greenrobot.eventbus.ThreadMode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * @author pj567
@@ -120,13 +102,7 @@ public class FastSearchActivity extends BaseActivity {
         initData();
     }
 
-    private final BackgroundTaskGate searchGate = new BackgroundTaskGate(
-            () -> AppExecutors.newSearchPool("fast-search"),
-            ExecutorService::shutdownNow,
-            PlaybackResourceGuard::isExclusive);
-    private final PlaybackResourceGuard.BackgroundListener playbackExclusiveListener = exclusive -> {
-        if (exclusive) cancel();
-    };
+    private final SearchSessionController searchController = new SearchSessionController("fast-search", "search");
 
     private void initView() {
         EventBus.getDefault().register(this);
@@ -277,7 +253,6 @@ public class FastSearchActivity extends BaseActivity {
 
     private void initViewModel() {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
-        PlaybackResourceGuard.addBackgroundListener(playbackExclusiveListener);
     }
 
     private void filterResult(String spName) {
@@ -300,55 +275,13 @@ public class FastSearchActivity extends BaseActivity {
     }
 
     private void fenci(long requestId) {
-        if (!quickSearchWord.isEmpty() || !searchGate.accepts(requestId)) return;
-        // 优先提供本地零网络分词，避免第三方分词接口超时或失效导致无词可选
-        List<String> localTokens = TitleNormalizer.tokenizeLocal(searchTitle);
-        if (!localTokens.isEmpty()) {
+        if (!quickSearchWord.isEmpty() || !searchController.accepts(requestId)) return;
+        searchController.fetchTokensAsync(searchTitle, requestId, (tokens, tokenReqId) -> {
             quickSearchWord.clear();
-            quickSearchWord.addAll(localTokens);
-            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, new ArrayList<>(quickSearchWord), requestId));
-        }
-        // 分词
-        OkGo.<String>get("https://api.yesapi.cn/?service=App.Scws.GetWords&text=" + searchTitle + "&app_key=CEE4B8A091578B252AC4C92FB4E893C3&sign=CB7602F3AC922808AF5D475D8DA33302")
-                .tag("fenci")
-                .execute(new AbsCallback<String>() {
-                    @Override
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                        if (response.body() != null) {
-                            return response.body().string();
-                        } else {
-                            throw new IllegalStateException("网络请求错误");
-                        }
-                    }
-
-                    @Override
-                    public void onSuccess(Response<String> response) {
-                        if (!searchGate.accepts(requestId)) return;
-                        String json = response.body();
-                        ArrayList<String> remoteWords = new ArrayList<>();
-                        try {
-                            JsonObject resJson = JsonParser.parseString(json).getAsJsonObject();
-                            JsonElement wordsJson = resJson.get("data").getAsJsonObject().get("words");
-
-                            for (JsonElement je : wordsJson.getAsJsonArray()) {
-                                remoteWords.add(je.getAsJsonObject().get("word").getAsString());
-                            }
-                        } catch (Throwable th) {
-                            th.printStackTrace();
-                        }
-                        if (!remoteWords.isEmpty()) {
-                            quickSearchWord.clear();
-                            quickSearchWord.addAll(remoteWords);
-                            if (!quickSearchWord.contains(searchTitle)) quickSearchWord.add(searchTitle);
-                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, new ArrayList<>(quickSearchWord), requestId));
-                        }
-                    }
-
-                    @Override
-                    public void onError(Response<String> response) {
-                        super.onError(response);
-                    }
-                });
+            quickSearchWord.addAll(tokens);
+            EventBus.getDefault().post(new RefreshEvent(
+                    RefreshEvent.TYPE_QUICK_SEARCH_WORD, new ArrayList<>(quickSearchWord), tokenReqId));
+        });
     }
 
     private void initCheckedSourcesForSearch() {
@@ -376,22 +309,25 @@ public class FastSearchActivity extends BaseActivity {
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void refresh(RefreshEvent event) {
-        if (mSearchTitle != null) {
-//            mSearchTitle.setText(String.format(getString(R.string.fs_results) + " : %d/%d", finishedCount, spNames.size()));
-            finishedCount = searchAdapter.getData().size();
-            mSearchTitle.setText(String.format(getString(R.string.fs_results) + " : %d", finishedCount));
-        }
-        if (event.type == RefreshEvent.TYPE_SEARCH_RESULT && searchGate.accepts(event.requestId)) {
+        updateResultCountTitle();
+        if (event.type == RefreshEvent.TYPE_SEARCH_RESULT && searchController.accepts(event.requestId)) {
             try {
-                searchData(event.obj == null ? null : (AbsXml) event.obj);
+                searchController.onSourceResult(event.obj == null ? null : (AbsXml) event.obj);
             } catch (Exception e) {
-                searchData(null);
+                searchController.onSourceResult(null);
             }
-        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_WORD && searchGate.accepts(event.requestId)) {
+        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_WORD && searchController.accepts(event.requestId)) {
             if (event.obj != null) {
                 List<String> data = (List<String>) event.obj;
                 searchWordAdapter.setNewData(data);
             }
+        }
+    }
+
+    private void updateResultCountTitle() {
+        if (mSearchTitle != null) {
+            finishedCount = searchAdapter.getData().size();
+            mSearchTitle.setText(String.format(getString(R.string.fs_results) + " : %d", finishedCount));
         }
     }
 
@@ -411,80 +347,82 @@ public class FastSearchActivity extends BaseActivity {
         spNames.clear();
         finishedCount = 0;
 
-        searchResult();
-        fenci(searchGate.token());
+        long reqId = searchResult();
+        if (reqId > 0L) {
+            fenci(reqId);
+        }
     }
 
-    private final AtomicInteger allRunCount = new AtomicInteger(0);
-    private final Handler earlyReturnHandler = new Handler(Looper.getMainLooper());
-    private SearchAggregator<Movie.Video> searchAggregator;
-    private EarlyReturnSearchCoordinator earlyReturnCoordinator;
-    private Runnable earlyFlushRunnable;
-
-    private static final SearchAggregator.Adapter<Movie.Video> VIDEO_ADAPTER = new SearchAggregator.Adapter<Movie.Video>() {
-        @Override public String sourceKey(Movie.Video item) { return item.sourceKey; }
-        @Override public String vodId(Movie.Video item) { return item.id; }
-        @Override public String title(Movie.Video item) { return item.name; }
-        @Override public String typeName(Movie.Video item) { return item.type; }
-        @Override public String note(Movie.Video item) { return item.note; }
-        @Override public int year(Movie.Video item) { return item.year; }
-    };
-
-    private void searchResult() {
-        if (!searchGate.begin()) {
-            showEmpty();
-            return;
-        }
-        final long requestId = searchGate.token();
+    private long searchResult() {
         final String title = searchTitle;
-        searchAggregator = new SearchAggregator<>(title, VIDEO_ADAPTER, SourceHealthManager::score, M3u8AdRuleSet.getActive(), true);
         searchAdapter.setNewData(new ArrayList<>());
         searchAdapterFilter.setNewData(new ArrayList<>());
         resultVods.clear();
         spNames.clear();
         searchFilterKey = "";
-        allRunCount.set(0);
-        List<SourceBean> searchRequestList = new ArrayList<>();
-        searchRequestList.addAll(ApiConfig.get().getSourceBeanList());
+
+        List<SourceBean> searchRequestList = new ArrayList<>(ApiConfig.get().getSourceBeanList());
         SourceBean home = ApiConfig.get().getHomeSourceBean();
         searchRequestList.remove(home);
         if (home != null) searchRequestList.add(0, home);
 
-        ArrayList<String> candidateKeys = new ArrayList<>();
-        ArrayList<String> hots = new ArrayList<>();
-
-        spListAdapter.setNewData(hots);
+        spListAdapter.setNewData(new ArrayList<>());
         spListAdapter.addData(getString(R.string.fs_show_all));
         for (SourceBean bean : searchRequestList) {
-            if (bean == null || !bean.isSearchable()) {
-                continue;
-            }
-            if (mCheckSources != null && !mCheckSources.containsKey(bean.getKey())) {
-                continue;
-            }
-            candidateKeys.add(bean.getKey());
+            if (bean == null || !bean.isSearchable()) continue;
+            if (mCheckSources != null && !mCheckSources.containsKey(bean.getKey())) continue;
             this.spNames.put(bean.getName(), bean.getKey());
         }
-        List<String> siteKey = SourceHealthManager.selectHealthyOrFallback(candidateKeys, title);
-        allRunCount.set(siteKey.size());
-        earlyReturnCoordinator = new EarlyReturnSearchCoordinator(siteKey.size());
+        List<String> siteKey = SearchSessionController.selectHealthySources(
+                searchRequestList, mCheckSources, false, title);
         if (siteKey.isEmpty()) {
             showEmpty();
-            return;
+            return 0L;
         }
+        long reqId = searchController.start(title, siteKey, true, null, null,
+                (key, query, requestId) -> sourceViewModel.getSearch(key, query, requestId),
+                new SearchSessionController.ResultListener() {
+                    @Override
+                    public void onValidSourceItems(List<Movie.Video> validItems) {
+                        String lastSourceKey = "";
+                        for (Movie.Video video : validItems) {
+                            if (!resultVods.containsKey(video.sourceKey)) {
+                                resultVods.put(video.sourceKey, new ArrayList<>());
+                            }
+                            resultVods.get(video.sourceKey).add(video);
+                            if (video.sourceKey != null && !video.sourceKey.equals(lastSourceKey)) {
+                                lastSourceKey = addWordAdapterIfNeed(video.sourceKey);
+                            }
+                        }
+                    }
 
-        for (String key : siteKey) {
-            if (!searchGate.execute(() -> {
-                if (!searchGate.accepts(requestId)) return;
-                try {
-                    sourceViewModel.getSearch(key, title, requestId);
-                } catch (Exception ignored) {
-                    SourceHealthManager.recordFailure(key, title);
-                }
-            })) {
-                searchData(null);
-            }
+                    @Override
+                    public void onInitialFlush(List<Movie.Video> rankedBatch) {
+                        showSuccess();
+                        if (!isFilterMode) {
+                            mGridView.setVisibility(View.VISIBLE);
+                        }
+                        searchAdapter.setNewData(rankedBatch);
+                        updateResultCountTitle();
+                    }
+
+                    @Override
+                    public void onLateAppend(List<Movie.Video> additionalItems) {
+                        searchAdapter.addData(additionalItems);
+                        updateResultCountTitle();
+                    }
+
+                    @Override
+                    public void onAllFinished(boolean anyResultsDelivered) {
+                        if (!anyResultsDelivered && searchAdapter.getData().isEmpty()) {
+                            showEmpty();
+                        }
+                    }
+                });
+        if (reqId == 0L) {
+            showEmpty();
         }
+        return reqId;
     }
 
     // 向过滤栏添加有结果的spname
@@ -514,110 +452,14 @@ public class FastSearchActivity extends BaseActivity {
         }
     }
 
-    private void flushRankedEarlyResults() {
-        if (searchAggregator == null) return;
-        List<SearchAggregator.Group<Movie.Video>> groups = searchAggregator.rankedGroups();
-        if (groups.isEmpty()) return;
-        List<Movie.Video> ranked = new ArrayList<>(groups.size());
-        for (SearchAggregator.Group<Movie.Video> group : groups) {
-            ranked.add(group.primary);
-        }
-        showSuccess();
-        if (!isFilterMode) {
-            mGridView.setVisibility(View.VISIBLE);
-        }
-        searchAdapter.setNewData(ranked);
-        if (mSearchTitle != null) {
-            finishedCount = ranked.size();
-            mSearchTitle.setText(String.format(getString(R.string.fs_results) + " : %d", finishedCount));
-        }
-    }
-
-    private void clearEarlyFlushTimer() {
-        if (earlyFlushRunnable != null) {
-            earlyReturnHandler.removeCallbacks(earlyFlushRunnable);
-            earlyFlushRunnable = null;
-        }
-    }
-
-    private void searchData(AbsXml absXml) {
-        String lastSourceKey = "";
-        int rawValidCount = 0;
-        List<Movie.Video> dedupedNew = new ArrayList<>();
-
-        if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
-            for (Movie.Video video : absXml.movie.videoList) {
-                if (video == null) continue;
-                if (TitleNormalizer.isAdultContent(video.type, video.name)) continue;
-                if (M3u8AdRuleSet.getActive().isExcludedRecord(video.sourceKey, null, video.id)) continue;
-                rawValidCount++;
-                if (!resultVods.containsKey(video.sourceKey)) {
-                    resultVods.put(video.sourceKey, new ArrayList<Movie.Video>());
-                }
-                resultVods.get(video.sourceKey).add(video);
-                if (video.sourceKey != null && !video.sourceKey.equals(lastSourceKey)) {
-                    lastSourceKey = this.addWordAdapterIfNeed(video.sourceKey);
-                }
-                if (searchAggregator == null || searchAggregator.add(video)) {
-                    dedupedNew.add(video);
-                }
-            }
-        }
-
-        boolean alreadyFlushed = earlyReturnCoordinator == null || earlyReturnCoordinator.isEarlyFlushed();
-        long flushDelay = earlyReturnCoordinator == null
-                ? 0L
-                : earlyReturnCoordinator.onSourceCompleted(rawValidCount, SystemClock.elapsedRealtime());
-
-        if (alreadyFlushed) {
-            if (!dedupedNew.isEmpty()) {
-                if (searchAdapter.getData().size() > 0) {
-                    searchAdapter.addData(dedupedNew);
-                } else {
-                    flushRankedEarlyResults();
-                }
-            }
-        } else if (flushDelay == 0L) {
-            clearEarlyFlushTimer();
-            flushRankedEarlyResults();
-        } else if (flushDelay > 0L && earlyFlushRunnable == null) {
-            final long expectedToken = searchGate.token();
-            earlyFlushRunnable = () -> {
-                earlyFlushRunnable = null;
-                if (!searchGate.accepts(expectedToken)) return;
-                if (earlyReturnCoordinator != null && earlyReturnCoordinator.markEarlyFlushed()) {
-                    flushRankedEarlyResults();
-                }
-            };
-            earlyReturnHandler.postDelayed(earlyFlushRunnable, flushDelay);
-        }
-
-        int count = allRunCount.decrementAndGet();
-        if (count <= 0) {
-            clearEarlyFlushTimer();
-            if (searchAdapter.getData().size() <= 0) {
-                flushRankedEarlyResults();
-            }
-            if (searchAdapter.getData().size() <= 0) {
-                showEmpty();
-            }
-            cancel();
-        }
-    }
-
     private void cancel() {
-        clearEarlyFlushTimer();
-        earlyReturnCoordinator = null;
-        searchGate.cancel();
-        OkGo.getInstance().cancelTag("search");
-        OkGo.getInstance().cancelTag("fenci");
+        searchController.cancel();
     }
 
     @Override
     protected void onDestroy() {
-        PlaybackResourceGuard.removeBackgroundListener(playbackExclusiveListener);
+        searchController.destroy();
         super.onDestroy();
-        cancel();
         JsLoader.stopAll();
         EventBus.getDefault().unregister(this);
     }

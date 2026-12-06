@@ -26,12 +26,14 @@ public class PlaybackObservabilityContractTest {
         assertTrue(watchdog.contains("PLAYER_BUFFERING_END"));
         assertTrue(watchdog.contains("durationMs="));
         assertTrue(watchdog.contains("SystemClock.elapsedRealtime()"));
+        String engine = read("src/main/java/com/github/tvbox/osc/player/session/VodPlaybackEngine.java");
+        assertTrue(engine.contains("PlaybackOrigin.forPlayerType"));
+        assertTrue(engine.contains("playbackWatchdog.start(expectedSessionId, playTarget, traceOrigin)"));
+        assertTrue(engine.contains("PLAYER_PREPARED\", \"origin=\" + playbackOrigin"));
         for (String host : new String[]{"PlayActivity", "PlayFragment"}) {
             String source = read("src/main/java/com/github/tvbox/osc/ui/" +
                     (host.equals("PlayActivity") ? "activity/" : "fragment/") + host + ".java");
-            assertTrue(source.contains("PlaybackOrigin.forPlayerType"));
-            assertTrue(source.contains("playbackWatchdog.start(expectedSessionId, url, traceOrigin)"));
-            assertTrue(source.contains("PLAYER_PREPARED\", \"origin=\" + playbackOrigin"));
+            assertTrue(source.contains("VodPlaybackEngine"));
         }
     }
 
@@ -45,11 +47,13 @@ public class PlaybackObservabilityContractTest {
         assertTrue(trace.contains("SystemClock.elapsedRealtime()"));
         assertTrue(trace.contains("String sessionId = newSessionId()"));
         assertTrue(trace.contains("TRIGGERS.link(sessionId, requestedSessionId)"));
+        String engine = read("src/main/java/com/github/tvbox/osc/player/session/VodPlaybackEngine.java");
+        assertTrue(engine.contains("bundle.getString(\"playbackTraceSessionId\")"));
+        assertTrue(engine.contains("PlaybackTrace.begin(requestedTraceSessionId"));
         for (String host : new String[]{"PlayActivity", "PlayFragment"}) {
             String source = read("src/main/java/com/github/tvbox/osc/ui/" +
                     (host.equals("PlayActivity") ? "activity/" : "fragment/") + host + ".java");
-            assertTrue(source.contains("bundle.getString(\"playbackTraceSessionId\")"));
-            assertTrue(source.contains("PlaybackTrace.begin(requestedTraceSessionId"));
+            assertTrue(source.contains("engine.loadFromBundle("));
         }
     }
 

@@ -13,8 +13,7 @@ public class SourcePlaySessionContractTest {
     @Test public void parserAndBothUiAdaptersDoNotUseSharedDispatcherCancellation() throws Exception {
         String jsonParallel = read("src/main/java/com/github/tvbox/osc/util/parser/JsonParallel.java");
         String source = read("src/main/java/com/github/tvbox/osc/viewmodel/SourceViewModel.java");
-        String activity = read("src/main/java/com/github/tvbox/osc/ui/activity/PlayActivity.java");
-        String fragment = read("src/main/java/com/github/tvbox/osc/ui/fragment/PlayFragment.java");
+        String engine = read("src/main/java/com/github/tvbox/osc/player/session/VodPlaybackEngine.java");
         String resolver = read("src/main/java/com/github/tvbox/osc/player/session/MediaResolveCoordinator.java");
         assertFalse(jsonParallel.contains("dispatcher().cancelAll()"));
         assertFalse(jsonParallel.contains("static ExecutorService executorService"));
@@ -24,8 +23,7 @@ public class SourcePlaySessionContractTest {
         assertFalse(source.contains("getFixUrl("));
         assertFalse(source.contains("future.get(5, TimeUnit.SECONDS)"));
         assertFalse(source.contains("CompletableFuture"));
-        assertTrue(activity.contains("sourceViewModel.cancelPlay()"));
-        assertTrue(fragment.contains("sourceViewModel.cancelPlay()"));
+        assertTrue(engine.contains("sourceViewModel.cancelPlay()"));
         assertTrue(resolver.contains("SuperParse.doJsonJx(superRequestId, sourceUrl)"));
     }
 
