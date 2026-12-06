@@ -19,7 +19,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -27,10 +27,10 @@ jobs:
       - name: Run Unit & Architecture Contract Tests
         run: |
           chmod +x gradlew
-          ./gradlew :app:testFullNormalDebugUnitTest --no-daemon --warning-mode all
+          ./gradlew :app:testArm64GenericNormalFullDebugUnitTest --no-daemon --warning-mode all
       - name: Verify Full & Lite Debug Compilation
         run: |
-          ./gradlew :app:assembleFullNormalDebug :app:assembleLiteNormalDebug --build-cache --parallel --no-daemon
+          ./gradlew :app:assembleArm64GenericNormalFullDebug :app:assembleArm64GenericNormalLiteDebug --build-cache --parallel --no-daemon
 
   release_artifacts:
     if: github.event_name == 'workflow_dispatch'
@@ -41,7 +41,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
