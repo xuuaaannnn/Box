@@ -169,16 +169,63 @@ public class VodInfo implements Serializable {
     
     
 
+    /** Direct structural copy without Java ObjectOutputStream or Gson round-trip overhead. */
+    public VodInfo copy() {
+        VodInfo out = new VodInfo();
+        out.last = this.last;
+        out.id = this.id;
+        out.tid = this.tid;
+        out.name = this.name;
+        out.type = this.type;
+        out.dt = this.dt;
+        out.pic = this.pic;
+        out.lang = this.lang;
+        out.area = this.area;
+        out.year = this.year;
+        out.state = this.state;
+        out.note = this.note;
+        out.actor = this.actor;
+        out.director = this.director;
+        out.des = this.des;
+        out.playFlag = this.playFlag;
+        out.playIndex = this.playIndex;
+        out.playGroup = this.playGroup;
+        out.playGroupCount = this.playGroupCount;
+        out.playNote = this.playNote;
+        out.sourceKey = this.sourceKey;
+        out.playerCfg = this.playerCfg;
+        out.reverseSort = this.reverseSort;
+        if (this.seriesFlags != null) {
+            out.seriesFlags = new ArrayList<>(this.seriesFlags.size());
+            for (VodSeriesFlag flag : this.seriesFlags) {
+                if (flag == null) continue;
+                VodSeriesFlag copied = new VodSeriesFlag(flag.name);
+                copied.selected = flag.selected;
+                out.seriesFlags.add(copied);
+            }
+        }
+        if (this.seriesMap != null) {
+            out.seriesMap = new LinkedHashMap<>(this.seriesMap.size());
+            for (java.util.Map.Entry<String, List<VodSeries>> entry : this.seriesMap.entrySet()) {
+                List<VodSeries> src = entry.getValue();
+                if (src == null) continue;
+                List<VodSeries> copiedList = new ArrayList<>(src.size());
+                for (VodSeries s : src) {
+                    if (s == null) continue;
+                    VodSeries cs = new VodSeries(s.name, s.url);
+                    cs.selected = s.selected;
+                    copiedList.add(cs);
+                }
+                out.seriesMap.put(entry.getKey(), copiedList);
+            }
+        }
+        return out;
+    }
+
     @NonNull
     @Override
     public Object clone() {
-        try {
-            Gson gson = new Gson();
-            String json = gson.toJson(this);
-            return gson.fromJson(json, VodInfo.class);
-        } catch (Exception ignored) {
-        }
-        return this;
+        return copy();
     }
 
     //takagen99

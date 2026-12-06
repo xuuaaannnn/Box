@@ -88,15 +88,28 @@ public class SourceViewModel extends ViewModel {
         gson=new Gson();
     }
 
-    public static final ExecutorService spThreadPool = AppExecutors.newSingle("source-spider");
+    public static final ExecutorService spThreadPool = AppExecutors.newSpiderPool("source");
 
-    //homeContent缓存，最多存储5个sourceKey的AbsSortXml对象
-    private static final Map<String, AbsSortXml> sortCache = new LinkedHashMap<String, AbsSortXml>(5, 0.75f, true) {
+    //homeContent缓存，最多存储5个sourceKey的AbsSortXml对象（多线程安全）
+    private static final LinkedHashMap<String, AbsSortXml> sortCache = new LinkedHashMap<String, AbsSortXml>(5, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Entry<String, AbsSortXml> eldest) {
             return size() > 5;
         }
     };
+
+    private static AbsSortXml getSortCache(String key) {
+        synchronized (sortCache) {
+            return sortCache.get(key);
+        }
+    }
+
+    private static void putSortCache(String key, AbsSortXml value) {
+        if (key == null || value == null) return;
+        synchronized (sortCache) {
+            sortCache.put(key, value);
+        }
+    }
     // homeContent
     public void getSort(final String sourceKey) {
         if (PlaybackResourceGuard.isExclusive()) return;
@@ -107,7 +120,7 @@ public class SourceViewModel extends ViewModel {
         }
 
         // 优先检查缓存
-        AbsSortXml cached = sortCache.get(sourceKey);
+        AbsSortXml cached = getSortCache(sourceKey);
         if (cached != null) {
             LOG.i("echo--getSort-cached--"+sourceKey);
             int homeRec = Hawk.get(HawkConfig.HOME_REC, 0);
@@ -148,20 +161,20 @@ public class SourceViewModel extends ViewModel {
                                 if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
                                     sortXml.videoList = absXml.movie.videoList;
                                     sortResult.postValue(sortXml);
-                                    sortCache.put(sourceKey, sortXml);
+                                    putSortCache(sourceKey, sortXml);
                                 } else {
                                     getHomeRecList(sourceBean, null, new HomeRecCallback() {
                                         @Override
                                         public void done(List<Movie.Video> videos) {
                                             sortXml.videoList = videos;
                                             sortResult.postValue(sortXml);
-                                            sortCache.put(sourceKey, sortXml);
+                                            putSortCache(sourceKey, sortXml);
                                         }
                                     });
                                 }
                             } else {
                                 sortResult.postValue(sortXml);
-                                sortCache.put(sourceKey, sortXml);
+                                putSortCache(sourceKey, sortXml);
                             }
                         } else {
                             sortResult.postValue(null);
@@ -209,12 +222,12 @@ public class SourceViewModel extends ViewModel {
                                     public void done(List<Movie.Video> videos) {
                                         finalSortXml.videoList = videos;
                                         sortResult.postValue(finalSortXml);
-                                        sortCache.put(sourceKey, finalSortXml);
+                                        putSortCache(sourceKey, finalSortXml);
                                     }
                                 });
                             } else {
                                 sortResult.postValue(sortXml);
-                                sortCache.put(sourceKey, sortXml);
+                                putSortCache(sourceKey, sortXml);
                             }
                         }
 
@@ -250,20 +263,20 @@ public class SourceViewModel extends ViewModel {
                                     if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
                                         sortXml.videoList = absXml.movie.videoList;
                                         sortResult.postValue(sortXml);
-                                        sortCache.put(sourceKey, sortXml);
+                                        putSortCache(sourceKey, sortXml);
                                     } else {
                                         getHomeRecList(sourceBean, null, new HomeRecCallback() {
                                             @Override
                                             public void done(List<Movie.Video> videos) {
                                                 sortXml.videoList = videos;
                                                 sortResult.postValue(sortXml);
-                                                sortCache.put(sourceKey, sortXml);
+                                                putSortCache(sourceKey, sortXml);
                                             }
                                         });
                                     }
                                 } else {
                                     sortResult.postValue(sortXml);
-                                    sortCache.put(sourceKey, sortXml);
+                                    putSortCache(sourceKey, sortXml);
                                 }
                             } else {
                                 sortResult.postValue(null);

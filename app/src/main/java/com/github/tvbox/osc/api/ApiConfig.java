@@ -806,13 +806,7 @@ public class ApiConfig {
     }
 
     public Spider getCSP(SourceBean sourceBean) {
-        if (sourceBean.getApi().endsWith(".js") || sourceBean.getApi().contains(".js?")){
-            return jsLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
-        }else if (sourceBean.getApi().contains(".py")) {
-            return pyLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt());
-        } else {
-            return jarLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
-        }
+        return com.github.tvbox.osc.util.SourceRuntimeRegistry.resolveSpider(sourceBean, jsLoader, pyLoader, jarLoader);
     }
 
     public Spider getPyCSP(String url) {
@@ -820,12 +814,7 @@ public class ApiConfig {
     }
 	
     public Object[] proxyLocal(Map<String,String> param) {
-        if ("js".equals(param.get("do"))) {
-            return jsLoader.proxyInvoke(param);
-        }
-        SourceBean sourceBean = ApiConfig.get().getHomeSourceBean(); 
-        String apiString = sourceBean.getApi();
-        return apiString.contains(".py") ? pyLoader.proxyInvoke(param) : jarLoader.proxyInvoke(param);
+        return com.github.tvbox.osc.util.SourceRuntimeRegistry.dispatchLocalProxy(param, this, jsLoader, pyLoader, jarLoader);
     }
 
     public JSONObject jsonExt(String key, LinkedHashMap<String, String> jxs, String url) {

@@ -11,12 +11,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class AppExecutors {
     private static final int SEARCH_THREADS = 3;
     private static final int PARSE_THREADS = 2;
+    private static final int SPIDER_THREADS = 3;
 
     private AppExecutors() {
     }
 
     public static ExecutorService newSearchPool(String owner) {
         return Executors.newFixedThreadPool(SEARCH_THREADS, factory(owner + "-search"));
+    }
+
+    public static ExecutorService newSpiderPool(String owner) {
+        return Executors.newFixedThreadPool(SPIDER_THREADS, factory(owner + "-spider"));
     }
 
     public static ExecutorService newParsePool(String owner) {

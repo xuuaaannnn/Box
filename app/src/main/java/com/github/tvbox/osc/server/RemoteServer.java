@@ -11,6 +11,7 @@ import android.util.Base64;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.api.ApiConfig;
+import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
 import com.github.tvbox.osc.core.playback.HeaderSnapshot;
 import com.github.tvbox.osc.core.playback.PlaybackGeneration;
@@ -186,6 +187,18 @@ public class RemoteServer extends NanoHTTPD {
                     if (process.isRequest(session, fileName)) {
                         return process.doResponse(session, fileName, session.getParms(), null);
                     }
+                }
+                if (fileName.equals("/api/remote/version")) {
+                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "hello");
+                }
+                if (fileName.equals("/api/updateUrl")) {
+                    Map<String, String> queryParams = session.getParms();
+                    String pushedUrl = queryParams == null ? null : queryParams.get("url");
+                    if (pushedUrl != null && pushedUrl.trim().length() > 0) {
+                        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_PUSH_URL, pushedUrl.trim()));
+                        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "ok");
+                    }
+                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.BAD_REQUEST, NanoHTTPD.MIME_PLAINTEXT, "error:missing url");
                 }
                 if (fileName.equals("/media")) {
                     JSONObject jsonObject = new JSONObject();

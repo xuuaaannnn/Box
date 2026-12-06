@@ -206,12 +206,23 @@ public class JsLoader {
     }
 
     public Object[] proxyInvoke(Map<String, String> params) {
+        return proxyInvoke(params, null);
+    }
+
+    public Object[] proxyInvoke(Map<String, String> params, String explicitKey) {
         try {
-            Spider proxyFun = spiders.get(recentKey);
+            Spider proxyFun = null;
+            if (explicitKey != null && explicitKey.length() > 0) {
+                proxyFun = spiders.get(explicitKey);
+            }
+            if (proxyFun == null && recentKey != null) {
+                proxyFun = spiders.get(recentKey);
+            }
             if (proxyFun != null) {
                 return proxyFun.proxyLocal(params);
             }
         } catch (Throwable th) {
+            LOG.e(th);
         }
         return null;
     }

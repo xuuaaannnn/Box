@@ -1,89 +1,65 @@
 package com.github.tvbox.osc.cache;
 
+import com.github.tvbox.osc.core.history.CacheValueCodec;
 import com.github.tvbox.osc.data.AppDataManager;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
- * 类描述:
- *
- * @author pj567
- * @since 2020/5/15
+ * Room-backed KV cache for playback progress and subtitle paths.
+ * Uses lightweight tagged UTF-8 encoding via {@link CacheValueCodec} (with transparent fallback
+ * for legacy Java-serialized rows) plus a bounded in-memory LRU read-through cache.
  */
 public class CacheManager {
-    //反序列,把二进制数据转换成java object对象
-    private static Object toObject(byte[] data) {
-        ByteArrayInputStream bais = null;
-        ObjectInputStream ois = null;
-        try {
-            bais = new ByteArrayInputStream(data);
-            ois = new ObjectInputStream(bais);
-            return ois.readObject();
-        } catch (Exception e) {
-            e.printStackTrace();
-        } finally {
-            try {
-                if (bais != null) {
-                    bais.close();
+    private static final int MEMORY_CACHE_MAX = 256;
+    private static final LinkedHashMap<String, Object> MEMORY_CACHE =
+            new LinkedHashMap<String, Object>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Object> eldest) {
+                    return size() > MEMORY_CACHE_MAX;
                 }
-                if (ois != null) {
-                    ois.close();
-                }
-            } catch (Exception ignore) {
-                ignore.printStackTrace();
-            }
-        }
-        return null;
-    }
-
-    //序列化存储数据需要转换成二进制
-    private static <T> byte[] toByteArray(T body) {
-        ByteArrayOutputStream baos = null;
-        ObjectOutputStream oos = null;
-        try {
-            baos = new ByteArrayOutputStream();
-            oos = new ObjectOutputStream(baos);
-            oos.writeObject(body);
-            oos.flush();
-            return baos.toByteArray();
-        } catch (Exception e) {
-            e.printStackTrace();
-        } finally {
-            try {
-                if (baos != null) {
-                    baos.close();
-                }
-                if (oos != null) {
-                    oos.close();
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        }
-        return new byte[0];
-    }
+            };
 
     public static <T> void delete(String key, T body) {
+        if (key == null) return;
+        synchronized (MEMORY_CACHE) {
+            MEMORY_CACHE.remove(key);
+        }
         Cache cache = new Cache();
         cache.key = key;
-        cache.data = toByteArray(body);
+        cache.data = CacheValueCodec.encode(body);
         AppDataManager.get().getCacheDao().delete(cache);
     }
 
     public static <T> void save(String key, T body) {
+        if (key == null) return;
+        synchronized (MEMORY_CACHE) {
+            if (body == null) MEMORY_CACHE.remove(key);
+            else MEMORY_CACHE.put(key, body);
+        }
         Cache cache = new Cache();
         cache.key = key;
-        cache.data = toByteArray(body);
+        cache.data = CacheValueCodec.encode(body);
         AppDataManager.get().getCacheDao().save(cache);
     }
 
     public static Object getCache(String key) {
+        if (key == null) return null;
+        synchronized (MEMORY_CACHE) {
+            if (MEMORY_CACHE.containsKey(key)) {
+                return MEMORY_CACHE.get(key);
+            }
+        }
         Cache cache = AppDataManager.get().getCacheDao().getCache(key);
         if (cache != null && cache.data != null) {
-            return toObject(cache.data);
+            Object decoded = CacheValueCodec.decode(cache.data);
+            if (decoded != null) {
+                synchronized (MEMORY_CACHE) {
+                    MEMORY_CACHE.put(key, decoded);
+                }
+            }
+            return decoded;
         }
         return null;
     }

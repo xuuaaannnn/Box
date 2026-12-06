@@ -220,8 +220,21 @@ public class JarLoader {
     }
 
     public Object[] proxyInvoke(Map<String,String> params) {
+        return proxyInvoke(params, null);
+    }
+
+    public Object[] proxyInvoke(Map<String,String> params, String explicitJarKey) {
         try {
-            Method proxyFun = proxyMethods.get(recentJarKey);
+            Method proxyFun = null;
+            if (explicitJarKey != null && explicitJarKey.length() > 0) {
+                proxyFun = proxyMethods.get(explicitJarKey);
+            }
+            if (proxyFun == null && recentJarKey != null) {
+                proxyFun = proxyMethods.get(recentJarKey);
+            }
+            if (proxyFun == null) {
+                proxyFun = proxyMethods.get("main");
+            }
             if (proxyFun != null) {
                 return (Object[]) proxyFun.invoke(null, params);
             }

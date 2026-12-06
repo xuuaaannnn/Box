@@ -572,17 +572,7 @@ public class DetailActivity extends BaseActivity {
             bundle.putSerializable("VodInfo", vodInfo);
             if (showPreview) {
                 if (previewVodInfo == null) {
-                    try {
-                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                        ObjectOutputStream oos = new ObjectOutputStream(bos);
-                        oos.writeObject(vodInfo);
-                        oos.flush();
-                        oos.close();
-                        ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(bos.toByteArray()));
-                        previewVodInfo = (VodInfo) ois.readObject();
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                    }
+                    previewVodInfo = vodInfo.copy();
                 }
                 if (previewVodInfo != null) {
                     previewVodInfo.playerCfg = vodInfo.playerCfg;

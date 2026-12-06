@@ -206,28 +206,9 @@ public class App extends MultiDexApplication {
     }
 
     public static void startWebserver() {
-        if (server != null) return;
-        server = AndServer
-                .webServer(instance)
-                .port(12345)
-                .timeout(60, TimeUnit.SECONDS)
-                .listener(new Server.ServerListener() {
-                    @Override
-                    public void onStarted() {
-
-                    }
-
-                    @Override
-                    public void onStopped() {
-
-                    }
-
-                    @Override
-                    public void onException(Exception e) {
-
-                    }
-                }).build();
-        server.startup();
+        // Unified single local HTTP gateway: /api/updateUrl and /api/remote/version are now
+        // served directly by RemoteServer (ControlManager) to avoid running a redundant AndServer instance.
+        ControlManager.get().startServer();
     }
 
     public static void post(Runnable runnable) {
