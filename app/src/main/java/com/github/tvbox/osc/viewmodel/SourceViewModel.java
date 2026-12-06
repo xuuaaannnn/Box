@@ -1019,7 +1019,29 @@ public class SourceViewModel extends ViewModel {
             return url;
         }
     }
-    private static final ConcurrentHashMap<String, String> extendCache = new ConcurrentHashMap<>();
+    private static final int EXTEND_CACHE_MAX_ENTRIES = 128;
+    private static final LinkedHashMap<String, String> extendCache =
+            new LinkedHashMap<String, String>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                    return size() > EXTEND_CACHE_MAX_ENTRIES;
+                }
+            };
+
+    private static String getExtendCache(String key) {
+        synchronized (extendCache) {
+            return extendCache.get(key);
+        }
+    }
+
+    private static void putExtendCacheIfAbsent(String key, String value) {
+        if (key == null || value == null) return;
+        synchronized (extendCache) {
+            if (!extendCache.containsKey(key)) {
+                extendCache.put(key, value);
+            }
+        }
+    }
 
     private void resolveExtend(String extend, FixUrlResolver.Callback callback) {
         final FixUrlResolver resolver = new FixUrlResolver(spThreadPool,
@@ -1043,7 +1065,7 @@ public class SourceViewModel extends ViewModel {
     private String loadFixUrl(final String extend) {
         if (extend == null || !extend.startsWith("http")) return extend;
         final String key = MD5.string2MD5(extend);
-        String cached = extendCache.get(key);
+        String cached = getExtendCache(key);
         if (cached != null) {
             LOG.i("echo-getFixUrl Cache");
             return cached;
@@ -1054,12 +1076,12 @@ public class SourceViewModel extends ViewModel {
             String path = extend.replaceAll("^http.+/file/", FileUtils.getRootPath() + "/");
             path = path.replaceAll("localhost/", "/");
             result = tryMinifyJson(FileUtils.readFileToString(path, "UTF-8"));
-            extendCache.putIfAbsent(key, result);
+            putExtendCacheIfAbsent(key, result);
         } else {
             result = OkHttpUtil.string(extend, null);
             if (result == null || result.isEmpty()) return extend;
             result = tryMinifyJson(result);
-            extendCache.putIfAbsent(key, result);
+            putExtendCacheIfAbsent(key, result);
         }
         return result;
     }

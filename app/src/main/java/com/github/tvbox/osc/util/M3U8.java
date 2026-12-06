@@ -2,6 +2,9 @@ package com.github.tvbox.osc.util;
 
 import static com.github.tvbox.osc.util.RegexUtils.getPattern;
 
+import com.github.tvbox.osc.core.playback.M3u8AdRuleSet;
+import com.github.tvbox.osc.core.playback.M3u8EvidenceFilter;
+
 import java.io.UnsupportedEncodingException;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -97,7 +100,11 @@ public class M3U8 {
     }
 
     public static String purify(String tsUrlPre, String m3u8content) {
-        return purifyDetailed(tsUrlPre, m3u8content).content;
+        return purifyDetailed(tsUrlPre, m3u8content, null).content;
+    }
+
+    public static String purify(String tsUrlPre, String m3u8content, String sourceKey) {
+        return purifyDetailed(tsUrlPre, m3u8content, sourceKey).content;
     }
 
     /**
@@ -105,19 +112,51 @@ public class M3U8 {
      * 透传结果，绝不让 OkGo 回调线程因 SIOOBE/NFE/PSE 等异常静默中断起播。
      */
     public static PurifyOutcome purifyDetailed(String tsUrlPre, String m3u8content) {
+        return purifyDetailed(tsUrlPre, m3u8content, null);
+    }
+
+    /**
+     * Source-aware 净化管线：
+     *  1. 高精度显式证据（cue / marker / source adPaths / discontinuity 时长指纹）
+     *  2. 少数派前缀/域名投票（保留既有 prefix / domain 契约）
+     *  3. 用户外部配置规则（VideoParseRuler regex / duration）
+     *  4. 异目录短块时长占比兜底（foreign，主目录 >= 80% 时剥离 <= 60s 异目录块）
+     */
+    public static PurifyOutcome purifyDetailed(String tsUrlPre, String m3u8content, String sourceKey) {
         long start = System.currentTimeMillis();
         if (m3u8content == null || m3u8content.length() == 0) return PurifyOutcome.of(null, "none", 0, start);
         if (m3u8content.length() > MAX_PURIFY_CHARS) return PurifyOutcome.skipped(m3u8content.length());
         if (!m3u8content.startsWith("#EXTM3U")) return PurifyOutcome.of(null, "none", 0, start);
         try {
             boolean uniformCrlf = isUniformCrlf(m3u8content);
+            String lineSplit = uniformCrlf ? "\r\n" : "\n";
             String normalized = normalizeLineEndings(m3u8content);
             // 仅在确有删除时交付绝对化结果；无广告仍由上面的 null 契约逐字节透传原文。
             String resolved = resolveAll(tsUrlPre, normalized);
+
+            M3u8EvidenceFilter.FilterOutcome explicit = M3u8EvidenceFilter.filterExplicit(
+                    resolved, tsUrlPre, sourceKey, M3u8AdRuleSet.getActive());
+            if (explicit.content != null && explicit.removedSegments > 0) {
+                String finalized = finalizePurified(explicit.content, lineSplit);
+                if (finalized != null) {
+                    return PurifyOutcome.of(finalized, explicit.mode, explicit.removedSegments, start);
+                }
+            }
+
             FilterResult result = removeMinorityUrl(resolved);
             if (result == null) result = get(tsUrlPre, resolved);
-            if (result == null) return PurifyOutcome.of(null, "none", 0, start);
-            String finalized = finalizePurified(result.content, uniformCrlf ? "\r\n" : "\n");
+            if (result == null) {
+                M3u8EvidenceFilter.FilterOutcome foreign = M3u8EvidenceFilter.filterForeign(
+                        resolved, tsUrlPre, sourceKey, M3u8AdRuleSet.getActive());
+                if (foreign.content != null && foreign.removedSegments > 0) {
+                    String finalized = finalizePurified(foreign.content, lineSplit);
+                    if (finalized != null) {
+                        return PurifyOutcome.of(finalized, foreign.mode, foreign.removedSegments, start);
+                    }
+                }
+                return PurifyOutcome.of(null, "none", 0, start);
+            }
+            String finalized = finalizePurified(result.content, lineSplit);
             if (finalized == null) return PurifyOutcome.of(null, "invalid", result.adCount, start);
             if (result.adCount == 0) return PurifyOutcome.of(null, "none", 0, start);
             return PurifyOutcome.of(finalized, result.mode, result.adCount, start);
@@ -126,6 +165,18 @@ public class M3U8 {
             return new PurifyOutcome(null, "invalid", 0, System.currentTimeMillis() - start,
                     error.getClass().getSimpleName());
         }
+    }
+
+    /** Extracts the first non-m3u8 HTTP(S) media segment URL from a resolved playlist (for warm prefetch). */
+    public static String firstMediaSegmentUrl(String resolvedContent) {
+        if (resolvedContent == null || resolvedContent.length() == 0) return null;
+        String[] lines = normalizeLineEndings(resolvedContent).split("\\n", -1);
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.length() == 0 || line.startsWith("#")) continue;
+            if (isProxyableMedia(line)) return line;
+        }
+        return null;
     }
 
     /**

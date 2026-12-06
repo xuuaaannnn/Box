@@ -369,7 +369,7 @@ public class ModelSettingFragment extends BaseLazyFragment {
             @Override
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
-                int defaultPos = Hawk.get(HawkConfig.PLAY_TYPE, 0);
+                int currentPlayer = Hawk.get(HawkConfig.PLAY_TYPE, 0);
                 ArrayList<Integer> players = new ArrayList<>();
                 players.add(0);
                 players.add(1);
@@ -386,6 +386,8 @@ public class ModelSettingFragment extends BaseLazyFragment {
                 if (Kodi.getPackageInfo() != null){
                     players.add(12);
                 }
+                int defaultPos = players.indexOf(currentPlayer);
+                if (defaultPos < 0) defaultPos = 0;
                 SelectDialog<Integer> dialog = new SelectDialog<>(mActivity);
                 dialog.setTip(getString(R.string.dia_player));
                 dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<Integer>() {

@@ -15,10 +15,10 @@ import java.util.HashMap;
 
 public class EpgUtil {
 
-    private static JsonObject epgDoc = null;
-    private static HashMap<String, JsonObject> epgHashMap = new HashMap<>();
+    private static volatile JsonObject epgDoc = null;
+    private static volatile HashMap<String, JsonObject> epgHashMap = new HashMap<>();
 
-    public static void init() {
+    public static synchronized void init() {
         if (epgDoc != null)
             return;
 
@@ -35,15 +35,18 @@ public class EpgUtil {
             br.close();
             inputStreamReader.close();
             if (!builder.toString().isEmpty()) {
-                epgDoc = new Gson().fromJson(builder.toString(), (Type) JsonObject.class);// 从builder中读取了json中的数据。
-                for (JsonElement opt : epgDoc.get("epgs").getAsJsonArray()) {
+                JsonObject parsed = new Gson().fromJson(builder.toString(), (Type) JsonObject.class);// 从builder中读取了json中的数据。
+                HashMap<String, JsonObject> nextMap = new HashMap<>();
+                for (JsonElement opt : parsed.get("epgs").getAsJsonArray()) {
                     JsonObject obj = (JsonObject) opt;
                     String name = obj.get("name").getAsString().trim();
                     String[] names = name.split(",");
                     for (String string : names) {
-                        epgHashMap.put(string, obj);
+                        nextMap.put(string, obj);
                     }
                 }
+                epgHashMap = nextMap;
+                epgDoc = parsed;
             }
 
         } catch (IOException e) {
@@ -52,9 +55,13 @@ public class EpgUtil {
     }
 
     public static String[] getEpgInfo(String channelName) {
+        if (epgDoc == null) {
+            init();
+        }
         try {
-            if (epgHashMap.containsKey(channelName)) {
-                JsonObject obj = epgHashMap.get(channelName);
+            HashMap<String, JsonObject> snapshot = epgHashMap;
+            if (snapshot.containsKey(channelName)) {
+                JsonObject obj = snapshot.get(channelName);
                 return new String[]{
                         obj.get("logo").getAsString(),
                         obj.get("epgid").getAsString()

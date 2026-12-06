@@ -17,8 +17,11 @@ import com.github.tvbox.osc.core.playback.PlaybackGeneration;
 import com.github.tvbox.osc.core.playback.PlaybackSessionRegistry;
 import com.github.tvbox.osc.core.playback.PlaylistEntry;
 import com.github.tvbox.osc.core.playback.SegmentRequest;
+import com.github.tvbox.osc.core.proxy.PathConfinement;
 import com.github.tvbox.osc.core.proxy.ProxyAdmissionController;
+import com.github.tvbox.osc.core.proxy.WarmSegmentCache;
 import com.github.tvbox.osc.util.FileUtils;
+import com.github.tvbox.osc.util.LowEndProfile;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.google.gson.Gson;
@@ -80,10 +83,13 @@ public class RemoteServer extends NanoHTTPD {
     private static final Response.IStatus HTTP_GATEWAY_TIMEOUT = new SimpleStatus(504, "Gateway Timeout");
     private static final Response.IStatus HTTP_TOO_MANY_REQUESTS = new SimpleStatus(429, "Too Many Requests");
     private static final Response.IStatus HTTP_SERVICE_UNAVAILABLE = new SimpleStatus(503, "Service Unavailable");
-    /** /m3u8-proxy：幂等 GET 最多两次；每次 OkHttp callTimeout=2s，总失败窗口约 4s。 */
+    /** /m3u8-proxy：幂等 GET 最多两次；分段超时 + 12s callTimeout 避免误杀高清慢片。 */
     private static final int M3U8_PROXY_MAX_ATTEMPTS = 2;
-    /** 流式投递兜底预算；专用 client 的 2s callTimeout 是更严格的上限。 */
-    private static final long M3U8_PROXY_STREAM_BUDGET_MS = 4500;
+    /** 流式投递兜底预算，覆盖高清大切片完整读取窗口。 */
+    private static final long M3U8_PROXY_STREAM_BUDGET_MS = 15000;
+    private static final WarmSegmentCache WARM_SEGMENT_CACHE = new WarmSegmentCache(
+            LowEndProfile.isLowEndDevice(App.getInstance())
+                    ? WarmSegmentCache.LOW_RAM_MAX_BYTES : WarmSegmentCache.DEFAULT_MAX_BYTES);
     /* Explicit resource caps, not a calibrated performance/concurrency tuning claim. */
     private static final int M3U8_PROXY_MAX_IN_FLIGHT = 8;
     private static final int M3U8_PROXY_MAX_QUEUED = 8;
@@ -134,7 +140,11 @@ public class RemoteServer extends NanoHTTPD {
     private M3u8ProxyEngine createProxyEngine(ProxyAdmissionController controller) {
         return new M3u8ProxyEngine(M3U8_PROXY_MAX_ATTEMPTS, M3U8_PROXY_STREAM_BUDGET_MS,
                 M3U8_PROXY_ADMISSION_WAIT_MS, controller, new OkHttpTransport(),
-                SystemClock::elapsedRealtime, PlaybackTrace::event);
+                SystemClock::elapsedRealtime, PlaybackTrace::event, WARM_SEGMENT_CACHE);
+    }
+
+    public static WarmSegmentCache warmSegmentCache() {
+        return WARM_SEGMENT_CACHE;
     }
 
     private Response getProxy(Object[] rs){
@@ -202,20 +212,22 @@ public class RemoteServer extends NanoHTTPD {
                 } else if (fileName.startsWith("/file/")) {
                     try {
                         String f = fileName.substring(6);
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        String file = root + "/" + f;
-                        File localFile = new File(file);
+                        File rootDir = Environment.getExternalStorageDirectory();
+                        File localFile = PathConfinement.resolveSafe(rootDir, f);
+                        if (localFile == null) {
+                            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.FORBIDDEN, NanoHTTPD.MIME_PLAINTEXT, "Forbidden path");
+                        }
                         if (localFile.exists()) {
                             if (localFile.isFile()) {
                                 return NanoHTTPD.newChunkedResponse(NanoHTTPD.Response.Status.OK, "application/octet-stream", new FileInputStream(localFile));
                             } else {
-                                return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, fileList(root, f));
+                                return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, fileList(rootDir.getAbsolutePath(), f));
                             }
                         } else {
-                            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "File " + file + " not found!");
+                            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.NOT_FOUND, NanoHTTPD.MIME_PLAINTEXT, "File not found");
                         }
                     } catch (Throwable th) {
-                        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, th.getMessage());
+                        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "File error");
                     }
                 } else if (fileName.equals("/dns-query")) {
                     String name = session.getParms().get("name");
@@ -274,19 +286,24 @@ public class RemoteServer extends NanoHTTPD {
                 }
                 try {
                     Map < String, String > params = session.getParms();
+                    File rootDir = Environment.getExternalStorageDirectory();
                     if (fileName.equals("/upload")) {
                         String path = params.get("path");
+                        File targetDir = PathConfinement.resolveSafe(rootDir, path);
+                        if (targetDir == null) {
+                            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.FORBIDDEN, NanoHTTPD.MIME_PLAINTEXT, "Forbidden path");
+                        }
                         for (String k: files.keySet()) {
                             if (k.startsWith("files-")) {
                                 String fn = params.get(k);
                                 String tmpFile = files.get(k);
                                 File tmp = new File(tmpFile);
-                                String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                                File file = new File(root + "/" + path + "/" + fn);
+                                File file = PathConfinement.resolveSafe(targetDir, fn);
+                                if (file == null) continue;
                                 if (file.exists()) file.delete();
                                 if (tmp.exists()) {
-                                    if (fn.toLowerCase().endsWith(".zip")) {
-                                        unzip(tmp, root + "/" + path);
+                                    if (fn != null && fn.toLowerCase().endsWith(".zip")) {
+                                        unzip(tmp, targetDir.getAbsolutePath());
                                     } else {
                                         FileUtils.copyFile(tmp, file);
                                     }
@@ -298,26 +315,33 @@ public class RemoteServer extends NanoHTTPD {
                     } else if (fileName.equals("/newFolder")) {
                         String path = params.get("path");
                         String name = params.get("name");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path + "/" + name);
+                        File parentDir = PathConfinement.resolveSafe(rootDir, path);
+                        File file = parentDir == null ? null : PathConfinement.resolveSafe(parentDir, name);
+                        if (file == null) {
+                            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.FORBIDDEN, NanoHTTPD.MIME_PLAINTEXT, "Forbidden path");
+                        }
                         if (!file.exists()) {
                             file.mkdirs();
-                            File flag = new File(root + "/" + path + "/" + name + "/.tvbox_folder");
+                            File flag = new File(file, ".tvbox_folder");
                             if (!flag.exists()) flag.createNewFile();
                         }
                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
                     } else if (fileName.equals("/delFolder")) {
                         String path = params.get("path");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path);
+                        File file = PathConfinement.resolveSafe(rootDir, path);
+                        if (file == null || file.equals(rootDir.getCanonicalFile())) {
+                            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.FORBIDDEN, NanoHTTPD.MIME_PLAINTEXT, "Forbidden path");
+                        }
                         if (file.exists()) {
                             FileUtils.recursiveDelete(file);
                         }
                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
                     } else if (fileName.equals("/delFile")) {
                         String path = params.get("path");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path);
+                        File file = PathConfinement.resolveSafe(rootDir, path);
+                        if (file == null || file.equals(rootDir.getCanonicalFile())) {
+                            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.FORBIDDEN, NanoHTTPD.MIME_PLAINTEXT, "Forbidden path");
+                        }
                         if (file.exists()) {
                             file.delete();
                         }

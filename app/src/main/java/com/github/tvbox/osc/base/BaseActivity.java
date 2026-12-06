@@ -338,9 +338,11 @@ public abstract class BaseActivity extends AppCompatActivity implements CustomAd
                 int scaleY = imageHeight / picHeight;
                 int scale = Math.max(Math.max(scaleX, scaleY), 1);
                 opts.inJustDecodeBounds = false;
-                // 采样率
+                // 采样率 + RGB_565 降 50% 背景壁纸内存占用（低端 TV 防 OOM）
                 opts.inSampleSize = scale;
-                globalWp = new BitmapDrawable(BitmapFactory.decodeFile(wp.getAbsolutePath(), opts));
+                opts.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
+                android.graphics.Bitmap decoded = BitmapFactory.decodeFile(wp.getAbsolutePath(), opts);
+                globalWp = decoded != null ? new BitmapDrawable(getResources(), decoded) : null;
             } else {
                 globalWp = null;
             }

@@ -1005,6 +1005,13 @@ public class DetailActivity extends BaseActivity {
         final long requestId = quickSearchGate.token();
         final String title = searchTitle;
         if (requestId == 0) return;
+        // 优先提供本地分词结果，避免第三方分词接口超时影响换源
+        List<String> localWords = com.github.tvbox.osc.core.search.TitleNormalizer.tokenizeLocal(title);
+        if (!localWords.isEmpty()) {
+            quickSearchWord.clear();
+            quickSearchWord.addAll(localWords);
+            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, new ArrayList<>(quickSearchWord)));
+        }
         // 分词
         OkGo.<String>get("https://api.yesapi.cn/?service=App.Scws.GetWords&text=" + searchTitle + "&app_key=CEE4B8A091578B252AC4C92FB4E893C3&sign=CB7602F3AC922808AF5D475D8DA33302")
                 .tag("fenci")
@@ -1054,16 +1061,17 @@ public class DetailActivity extends BaseActivity {
         searchRequestList.remove(home);
         searchRequestList.add(0, home);
 
-        ArrayList<String> siteKey = new ArrayList<>();
+        ArrayList<String> candidateKeys = new ArrayList<>();
         for (SourceBean bean : searchRequestList) {
-            if (!bean.isSearchable() || !bean.isQuickSearch()) {
+            if (bean == null || !bean.isSearchable() || !bean.isQuickSearch()) {
                 continue;
             }
             if (mCheckSources != null && !mCheckSources.containsKey(bean.getKey())) {
                 continue;
             }
-            siteKey.add(bean.getKey());
+            candidateKeys.add(bean.getKey());
         }
+        List<String> siteKey = com.github.tvbox.osc.util.SourceHealthManager.selectHealthyOrFallback(candidateKeys, title);
         for (String key : siteKey) {
             quickSearchGate.execute(() -> {
                 if (quickSearchGate.accepts(requestId)) {
@@ -1083,8 +1091,13 @@ public class DetailActivity extends BaseActivity {
         if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
             List<Movie.Video> data = new ArrayList<>();
             for (Movie.Video video : absXml.movie.videoList) {
-                // 去除当前相同的影片
+                if (video == null) continue;
+                // 去除当前相同的影片、成人栏目与硬编码广告黑名单
                 if (video.sourceKey.equals(sourceKey) && video.id.equals(vodId))
+                    continue;
+                if (com.github.tvbox.osc.core.search.TitleNormalizer.isAdultContent(video.type, video.name))
+                    continue;
+                if (com.github.tvbox.osc.core.playback.M3u8AdRuleSet.getActive().isExcludedRecord(video.sourceKey, null, video.id))
                     continue;
                 data.add(video);
             }
@@ -1241,7 +1254,7 @@ public class DetailActivity extends BaseActivity {
      */
     private void playServerSwitch(boolean open) {
         if (open) {
-            VodInfo.VodSeries vod = vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.playIndex);
+            VodInfo.VodSeries vod = vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.getplayIndex());
             PlayService.start(playFragment.getPlayer(), vodInfo.name + "&&" + vod.name);
             registerActionReceiver(true);
         } else {

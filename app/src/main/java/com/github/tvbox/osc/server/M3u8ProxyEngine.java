@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.server;
 
 import com.github.tvbox.osc.core.proxy.ProxyAdmissionController;
+import com.github.tvbox.osc.core.proxy.WarmSegmentCache;
 
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
@@ -51,9 +52,11 @@ public final class M3u8ProxyEngine implements AutoCloseable {
         private final Map<String, String> headers;
         private final long elapsedMs;
         private final boolean clientAbort;
+        private final boolean mediaStream;
 
         private Result(int statusCode, String message, InputStream stream, long contentLength,
-                       String contentType, Map<String, String> headers, long elapsedMs, boolean clientAbort) {
+                       String contentType, Map<String, String> headers, long elapsedMs,
+                       boolean clientAbort, boolean mediaStream) {
             this.statusCode = statusCode;
             this.message = message;
             this.stream = stream;
@@ -63,11 +66,17 @@ public final class M3u8ProxyEngine implements AutoCloseable {
                     : Collections.unmodifiableMap(new HashMap<>(headers));
             this.elapsedMs = elapsedMs;
             this.clientAbort = clientAbort;
+            this.mediaStream = mediaStream;
         }
 
         private static Result fixed(int statusCode, String message, long elapsedMs, boolean clientAbort) {
             return new Result(statusCode, message, new ByteArrayInputStream(new byte[0]), 0L,
-                    "text/plain", Collections.<String, String>emptyMap(), elapsedMs, clientAbort);
+                    "text/plain", Collections.<String, String>emptyMap(), elapsedMs, clientAbort, false);
+        }
+
+        private static Result cached(WarmSegmentCache.Entry entry, long elapsedMs) {
+            return new Result(200, "", new ByteArrayInputStream(entry.data), entry.data.length,
+                    entry.contentType, Collections.<String, String>emptyMap(), elapsedMs, false, true);
         }
 
         public int statusCode() { return statusCode; }
@@ -78,7 +87,7 @@ public final class M3u8ProxyEngine implements AutoCloseable {
         public String header(String name) { return headers.get(name); }
         public long elapsedMs() { return elapsedMs; }
         public boolean clientAbort() { return clientAbort; }
-        public boolean isUpstreamStream() { return !(stream instanceof ByteArrayInputStream); }
+        public boolean isUpstreamStream() { return mediaStream; }
     }
 
     private final int maxAttempts;
@@ -88,10 +97,17 @@ public final class M3u8ProxyEngine implements AutoCloseable {
     private final Transport transport;
     private final Clock clock;
     private final Trace trace;
+    private final WarmSegmentCache warmCache;
     private final Set<UpstreamExchange> activeExchanges = Collections.synchronizedSet(new HashSet<UpstreamExchange>());
 
     public M3u8ProxyEngine(int maxAttempts, long streamBudgetMs, long admissionWaitMs,
                            ProxyAdmissionController admission, Transport transport, Clock clock, Trace trace) {
+        this(maxAttempts, streamBudgetMs, admissionWaitMs, admission, transport, clock, trace, null);
+    }
+
+    public M3u8ProxyEngine(int maxAttempts, long streamBudgetMs, long admissionWaitMs,
+                           ProxyAdmissionController admission, Transport transport, Clock clock, Trace trace,
+                           WarmSegmentCache warmCache) {
         if (maxAttempts <= 0 || streamBudgetMs < 0 || admissionWaitMs < 0
                 || admission == null || transport == null || clock == null || trace == null) {
             throw new IllegalArgumentException("invalid proxy engine configuration");
@@ -103,11 +119,19 @@ public final class M3u8ProxyEngine implements AutoCloseable {
         this.transport = transport;
         this.clock = clock;
         this.trace = trace;
+        this.warmCache = warmCache;
     }
 
     public Result open(String sessionId, String target, Map<String, String> headers) {
         if (target == null || headers == null) throw new IllegalArgumentException("proxy input == null");
         final long started = clock.elapsedRealtime();
+        if (warmCache != null && !hasRangeHeader(headers)) {
+            WarmSegmentCache.Entry hit = warmCache.get(target);
+            if (hit != null) {
+                emit(sessionId, "M3U8_PROXY_SEGMENT_WARM_HIT", "origin=local-proxy bytes=" + hit.data.length);
+                return Result.cached(hit, elapsed(started));
+            }
+        }
         ProxyAdmissionController.PermitLease lease = null;
         UpstreamExchange exchange = null;
         boolean handedOff = false;
@@ -134,7 +158,7 @@ public final class M3u8ProxyEngine implements AutoCloseable {
             UpstreamInputStream stream = new UpstreamInputStream(body.byteStream(), exchange, lease,
                     sessionId, streamBudgetMs, clock, trace);
             Result result = new Result(upstream.code(), "", stream, body.contentLength(),
-                    body.contentType(), responseHeaders, elapsed(started), false);
+                    body.contentType(), responseHeaders, elapsed(started), false, true);
             emit(sessionId, "M3U8_PROXY_SEGMENT_READY", "origin=local-proxy status=" + upstream.code()
                     + " bytes=" + body.contentLength() + " ms=" + elapsed(started));
             handedOff = true;
@@ -209,6 +233,16 @@ public final class M3u8ProxyEngine implements AutoCloseable {
     private void traceFailure(String sessionId, String status, long elapsedMs, Throwable error) {
         emit(sessionId, "M3U8_PROXY_SEGMENT_FAIL", "origin=local-proxy status=" + status + " ms="
                 + elapsedMs + " err=" + (error == null ? "none" : error.getClass().getSimpleName()));
+    }
+
+    private static boolean hasRangeHeader(Map<String, String> headers) {
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if ("range".equalsIgnoreCase(entry.getKey())
+                    && entry.getValue() != null && entry.getValue().trim().length() > 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void copyHeader(TransportResponse upstream, Map<String, String> target, String name) {

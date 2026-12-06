@@ -510,25 +510,40 @@ public class M3U8Test {
     public void liveCapturedDiscontinuityAdBlockRemovedByConfigurableRules() throws Exception {
         String source = readTestResource("/dytt-live-ad.m3u8");
         String base = "https://vip.dytt-music.com/20250306/19635_ca223484/3000k/hls/";
-        M3U8.PurifyOutcome withoutRules = M3U8.purifyDetailed(base, source);
-        assertNull(withoutRules.content);
-        assertEquals("none", withoutRules.mode);
-        ArrayList<String> rules = new ArrayList<>();
-        rules.add("5.566667");   // first segment of the captured ad block
-        rules.add("-1.533333");  // last segment; generic duration-fingerprint rule semantics
-        VideoParseRuler.addHostRegex("vip.dytt-music.com", rules);
-        M3U8.PurifyOutcome outcome = M3U8.purifyDetailed(base, source);
-        assertEquals("regex", outcome.mode);
-        assertEquals(5, outcome.adCount);
-        assertEquals(countSegments(source) - 5, countSegments(outcome.content));
-        assertFalse(outcome.content.contains("55c7f8186980d294c6c37fb1fbb610b2.ts"));
-        assertFalse(outcome.content.contains("5cfcba623e6f05b3adff23c0527d433f.ts"));
-        assertFalse(outcome.content.contains("4ea8c602e65caa0534e8c18a33ce2c24.ts"));
-        assertFalse(outcome.content.contains("5df0e9e25739baa7442161b7c74e2af3.ts"));
-        assertFalse(outcome.content.contains("02a83020c35f7478302150a522b92f35.ts"));
-        assertStructurallyValid(outcome.content);
-        assertNull(M3U8.purifyDetailed(
-                "https://vip.dytt-music.com/20250306/19635_ca223484/3000k/hls/", outcome.content).content);
+        // Built-in source-aware fingerprint evidence automatically strips the captured 5-segment ad block.
+        M3U8.PurifyOutcome autoFingerprint = M3U8.purifyDetailed(base, source);
+        assertEquals("fingerprint", autoFingerprint.mode);
+        assertEquals(5, autoFingerprint.adCount);
+        assertEquals(countSegments(source) - 5, countSegments(autoFingerprint.content));
+        assertFalse(autoFingerprint.content.contains("55c7f8186980d294c6c37fb1fbb610b2.ts"));
+        assertFalse(autoFingerprint.content.contains("5cfcba623e6f05b3adff23c0527d433f.ts"));
+        assertFalse(autoFingerprint.content.contains("4ea8c602e65caa0534e8c18a33ce2c24.ts"));
+        assertFalse(autoFingerprint.content.contains("5df0e9e25739baa7442161b7c74e2af3.ts"));
+        assertFalse(autoFingerprint.content.contains("02a83020c35f7478302150a522b92f35.ts"));
+        assertStructurallyValid(autoFingerprint.content);
+        assertNull(M3U8.purifyDetailed(base, autoFingerprint.content).content);
+
+        // Configurable VideoParseRuler rules also strip the same block when built-in fingerprints are disabled.
+        com.github.tvbox.osc.core.playback.M3u8AdRuleSet.setActive(
+                new com.github.tvbox.osc.core.playback.M3u8AdRuleSet(
+                        0.15d, 90.0d, 60.0d, 0.04d, java.util.Collections.<com.github.tvbox.osc.core.playback.M3u8AdRuleSet.SourceRule>emptyList()));
+        try {
+            M3U8.PurifyOutcome withoutRules = M3U8.purifyDetailed(base, source);
+            assertNull(withoutRules.content);
+            assertEquals("none", withoutRules.mode);
+            ArrayList<String> rules = new ArrayList<>();
+            rules.add("5.566667");   // first segment of the captured ad block
+            rules.add("-1.533333");  // last segment; generic duration-fingerprint rule semantics
+            VideoParseRuler.addHostRegex("vip.dytt-music.com", rules);
+            M3U8.PurifyOutcome outcome = M3U8.purifyDetailed(base, source);
+            assertEquals("regex", outcome.mode);
+            assertEquals(5, outcome.adCount);
+            assertEquals(countSegments(source) - 5, countSegments(outcome.content));
+            assertStructurallyValid(outcome.content);
+            assertNull(M3U8.purifyDetailed(base, outcome.content).content);
+        } finally {
+            com.github.tvbox.osc.core.playback.M3u8AdRuleSet.resetToDefault();
+        }
     }
 
     @Test

@@ -886,6 +886,40 @@
 	                    android:layout_gravity="center"
 	                    android:src="@drawable/v_next" />
 	            </LinearLayout>
+
+	            <TextView
+	                android:id="@+id/play_episodes"
+	                android:layout_width="@dimen/vs_60"
+	                android:layout_height="@dimen/vs_60"
+	                android:layout_gravity="center"
+	                android:layout_marginStart="@dimen/vs_6"
+	                android:layout_marginLeft="@dimen/vs_6"
+	                android:layout_marginEnd="@dimen/vs_6"
+	                android:layout_marginRight="@dimen/vs_6"
+	                android:background="@drawable/button_dialog_vod"
+	                android:focusable="true"
+	                android:gravity="center"
+	                android:padding="@dimen/vs_8"
+	                android:text="选集"
+	                android:textColor="@android:color/white"
+	                android:textSize="@dimen/ts_14" />
+
+	            <TextView
+	                android:id="@+id/play_line"
+	                android:layout_width="@dimen/vs_60"
+	                android:layout_height="@dimen/vs_60"
+	                android:layout_gravity="center"
+	                android:layout_marginStart="@dimen/vs_6"
+	                android:layout_marginLeft="@dimen/vs_6"
+	                android:layout_marginEnd="@dimen/vs_6"
+	                android:layout_marginRight="@dimen/vs_6"
+	                android:background="@drawable/button_dialog_vod"
+	                android:focusable="true"
+	                android:gravity="center"
+	                android:padding="@dimen/vs_8"
+	                android:text="线路"
+	                android:textColor="@android:color/white"
+	                android:textSize="@dimen/ts_14" />
 	
 	            <LinearLayout
 	                android:id="@+id/play_speed"

@@ -41,7 +41,9 @@ import com.github.tvbox.osc.data.SearchPresenter;
 import com.github.tvbox.osc.event.InputMsgEvent;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
+import com.github.tvbox.osc.core.playback.M3u8AdRuleSet;
 import com.github.tvbox.osc.core.player.BackgroundTaskGate;
+import com.github.tvbox.osc.core.search.TitleNormalizer;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.adapter.PinyinAdapter;
 import com.github.tvbox.osc.ui.adapter.SearchAdapter;
@@ -55,9 +57,11 @@ import com.github.tvbox.osc.ui.tv.widget.SearchKeyboard;
 import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.OfflinePinyinHelper;
 import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SettingsUtil;
+import com.github.tvbox.osc.util.SourceHealthManager;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -556,9 +560,16 @@ public class SearchActivity extends BaseActivity {
     }
 
     /**
-     * 拼音联想
+     * 拼音联想：优先使用内置离线首字母词库秒出结果，无命中时再回退在线联想接口
      */
     private void loadRec(String key) {
+        List<String> offline = OfflinePinyinHelper.suggest(key, 30);
+        if (!offline.isEmpty()) {
+            tHotSearchText.setText("猜你想搜");
+            wordAdapter.setNewData(new ArrayList<>(offline));
+            mGridViewWord.smoothScrollToPosition(0);
+            return;
+        }
         OkGo.get("https://tv.aiseet.atianqi.com/i-tvbin/qtv_video/search/get_search_smart_box")
                 .params("format", "json")
                 .params("page_num", 0)
@@ -739,17 +750,18 @@ public class SearchActivity extends BaseActivity {
             searchRequestList.add(ApiConfig.get().getSource(sKey));
         }
 
-        ArrayList<String> siteKey = new ArrayList<>();
+        ArrayList<String> candidateKeys = new ArrayList<>();
         for (SourceBean bean : searchRequestList) {
-            if (!bean.isSearchable()) {
+            if (bean == null || !bean.isSearchable()) {
                 continue;
             }
             if (!equals && mCheckSources != null && !mCheckSources.containsKey(bean.getKey())) {
                 continue;
             }
-            siteKey.add(bean.getKey());
-            allRunCount.incrementAndGet();
+            candidateKeys.add(bean.getKey());
         }
+        List<String> siteKey = SourceHealthManager.selectHealthyOrFallback(candidateKeys, title);
+        allRunCount.set(siteKey.size());
         if (siteKey.size() <= 0) {
             Toast.makeText(mContext, getString(R.string.search_site), Toast.LENGTH_SHORT).show();
             //showEmpty();
@@ -769,17 +781,22 @@ public class SearchActivity extends BaseActivity {
         if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
             List<Movie.Video> data = new ArrayList<>();
             for (Movie.Video video : absXml.movie.videoList) {
+                if (video == null) continue;
+                if (TitleNormalizer.isAdultContent(video.type, video.name)) continue;
+                if (M3u8AdRuleSet.getActive().isExcludedRecord(video.sourceKey, null, video.id)) continue;
                 data.add(video);
             }
-            if (searchAdapter.getData().size() > 0) {
-                searchAdapter.addData(data);
-            } else {
-                showSuccess();
-                searchAdapter.setNewData(data);
-                tv_history.setVisibility(View.GONE);
-                searchTips.setVisibility(View.GONE);
-                llWord.setVisibility(View.GONE);
-                mGridView.setVisibility(View.VISIBLE);
+            if (!data.isEmpty()) {
+                if (searchAdapter.getData().size() > 0) {
+                    searchAdapter.addData(data);
+                } else {
+                    showSuccess();
+                    searchAdapter.setNewData(data);
+                    tv_history.setVisibility(View.GONE);
+                    searchTips.setVisibility(View.GONE);
+                    llWord.setVisibility(View.GONE);
+                    mGridView.setVisibility(View.VISIBLE);
+                }
             }
         }
 

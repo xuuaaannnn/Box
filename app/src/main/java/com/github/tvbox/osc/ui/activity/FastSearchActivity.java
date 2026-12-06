@@ -22,14 +22,19 @@ import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
+import com.github.tvbox.osc.core.playback.M3u8AdRuleSet;
 import com.github.tvbox.osc.core.player.BackgroundTaskGate;
+import com.github.tvbox.osc.core.search.SearchAggregator;
+import com.github.tvbox.osc.core.search.TitleNormalizer;
 import com.github.tvbox.osc.ui.adapter.FastListAdapter;
 import com.github.tvbox.osc.ui.adapter.FastSearchAdapter;
 import com.github.tvbox.osc.ui.adapter.SearchWordAdapter;
 import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
+import com.github.tvbox.osc.util.LowEndProfile;
 import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.SearchHelper;
+import com.github.tvbox.osc.util.SourceHealthManager;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -147,7 +152,7 @@ public class FastSearchActivity extends BaseActivity {
                 child.setFocusable(true);
                 child.setOnFocusChangeListener(focusChangeListener);
                 TextView t = (TextView) child;
-                if (t.getText() == getString(R.string.fs_show_all)) {
+                if (getString(R.string.fs_show_all).contentEquals(t.getText())) {
                     t.requestFocus();
                 }
 //                if (child.isFocusable() && null == child.getOnFocusChangeListener()) {
@@ -168,16 +173,34 @@ public class FastSearchActivity extends BaseActivity {
                 filterResult(spName);
             }
         });
-        // 添加选中放大效果
+        // 添加选中放大效果（低端机或快速连按方向键时跳过弹性动画防掉帧）
         mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
+            private long lastFocusAt = 0L;
+
             @Override
             public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+                itemView.animate().cancel();
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (LowEndProfile.isLowEndDevice(mContext) || LowEndProfile.shouldSkipFocusAnimation(now, lastFocusAt)) {
+                    itemView.setScaleX(1.0f);
+                    itemView.setScaleY(1.0f);
+                } else {
+                    itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(150).start();
+                }
             }
 
             @Override
             public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().scaleX(1.2f).scaleY(1.2f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+                itemView.animate().cancel();
+                long now = android.os.SystemClock.elapsedRealtime();
+                boolean skip = LowEndProfile.isLowEndDevice(mContext) || LowEndProfile.shouldSkipFocusAnimation(now, lastFocusAt);
+                lastFocusAt = now;
+                if (skip) {
+                    itemView.setScaleX(1.06f);
+                    itemView.setScaleY(1.06f);
+                } else {
+                    itemView.animate().scaleX(1.12f).scaleY(1.12f).setDuration(180).setInterpolator(new BounceInterpolator()).start();
+                }
             }
 
             @Override
@@ -257,25 +280,33 @@ public class FastSearchActivity extends BaseActivity {
     }
 
     private void filterResult(String spName) {
-        if (spName == getString(R.string.fs_show_all)) {
+        if (spName == null || getString(R.string.fs_show_all).equals(spName)) {
+            searchFilterKey = "";
             mGridView.setVisibility(View.VISIBLE);
             mGridViewFilter.setVisibility(View.GONE);
             return;
         }
         String key = spNames.get(spName);
-        if (key.isEmpty()) return;
+        if (key == null || key.isEmpty()) return;
 
-        if (searchFilterKey == key) return;
+        if (key.equals(searchFilterKey)) return;
         searchFilterKey = key;
 
         List<Movie.Video> list = resultVods.get(key);
-        searchAdapterFilter.setNewData(list);
+        searchAdapterFilter.setNewData(list == null ? new ArrayList<>() : list);
         mGridView.setVisibility(View.GONE);
         mGridViewFilter.setVisibility(View.VISIBLE);
     }
 
     private void fenci(long requestId) {
         if (!quickSearchWord.isEmpty() || !searchGate.accepts(requestId)) return;
+        // 优先提供本地零网络分词，避免第三方分词接口超时或失效导致无词可选
+        List<String> localTokens = TitleNormalizer.tokenizeLocal(searchTitle);
+        if (!localTokens.isEmpty()) {
+            quickSearchWord.clear();
+            quickSearchWord.addAll(localTokens);
+            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, new ArrayList<>(quickSearchWord), requestId));
+        }
         // 分词
         OkGo.<String>get("https://api.yesapi.cn/?service=App.Scws.GetWords&text=" + searchTitle + "&app_key=CEE4B8A091578B252AC4C92FB4E893C3&sign=CB7602F3AC922808AF5D475D8DA33302")
                 .tag("fenci")
@@ -293,19 +324,23 @@ public class FastSearchActivity extends BaseActivity {
                     public void onSuccess(Response<String> response) {
                         if (!searchGate.accepts(requestId)) return;
                         String json = response.body();
-                        quickSearchWord.clear();
+                        ArrayList<String> remoteWords = new ArrayList<>();
                         try {
                             JsonObject resJson = JsonParser.parseString(json).getAsJsonObject();
                             JsonElement wordsJson = resJson.get("data").getAsJsonObject().get("words");
 
                             for (JsonElement je : wordsJson.getAsJsonArray()) {
-                                quickSearchWord.add(je.getAsJsonObject().get("word").getAsString());
+                                remoteWords.add(je.getAsJsonObject().get("word").getAsString());
                             }
                         } catch (Throwable th) {
                             th.printStackTrace();
                         }
-                        quickSearchWord.add(searchTitle);
-                        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, quickSearchWord, requestId));
+                        if (!remoteWords.isEmpty()) {
+                            quickSearchWord.clear();
+                            quickSearchWord.addAll(remoteWords);
+                            if (!quickSearchWord.contains(searchTitle)) quickSearchWord.add(searchTitle);
+                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, new ArrayList<>(quickSearchWord), requestId));
+                        }
                     }
 
                     @Override
@@ -380,6 +415,16 @@ public class FastSearchActivity extends BaseActivity {
     }
 
     private final AtomicInteger allRunCount = new AtomicInteger(0);
+    private SearchAggregator<Movie.Video> searchAggregator;
+
+    private static final SearchAggregator.Adapter<Movie.Video> VIDEO_ADAPTER = new SearchAggregator.Adapter<Movie.Video>() {
+        @Override public String sourceKey(Movie.Video item) { return item.sourceKey; }
+        @Override public String vodId(Movie.Video item) { return item.id; }
+        @Override public String title(Movie.Video item) { return item.name; }
+        @Override public String typeName(Movie.Video item) { return item.type; }
+        @Override public String note(Movie.Video item) { return item.note; }
+        @Override public int year(Movie.Video item) { return item.year; }
+    };
 
     private void searchResult() {
         if (!searchGate.begin()) {
@@ -388,30 +433,39 @@ public class FastSearchActivity extends BaseActivity {
         }
         final long requestId = searchGate.token();
         final String title = searchTitle;
+        searchAggregator = new SearchAggregator<>(title, VIDEO_ADAPTER, null, M3u8AdRuleSet.getActive(), true);
         searchAdapter.setNewData(new ArrayList<>());
         searchAdapterFilter.setNewData(new ArrayList<>());
+        resultVods.clear();
+        spNames.clear();
+        searchFilterKey = "";
         allRunCount.set(0);
         List<SourceBean> searchRequestList = new ArrayList<>();
         searchRequestList.addAll(ApiConfig.get().getSourceBeanList());
         SourceBean home = ApiConfig.get().getHomeSourceBean();
         searchRequestList.remove(home);
-        searchRequestList.add(0, home);
+        if (home != null) searchRequestList.add(0, home);
 
-        ArrayList<String> siteKey = new ArrayList<>();
+        ArrayList<String> candidateKeys = new ArrayList<>();
         ArrayList<String> hots = new ArrayList<>();
 
         spListAdapter.setNewData(hots);
         spListAdapter.addData(getString(R.string.fs_show_all));
         for (SourceBean bean : searchRequestList) {
-            if (!bean.isSearchable()) {
+            if (bean == null || !bean.isSearchable()) {
                 continue;
             }
             if (mCheckSources != null && !mCheckSources.containsKey(bean.getKey())) {
                 continue;
             }
-            siteKey.add(bean.getKey());
+            candidateKeys.add(bean.getKey());
             this.spNames.put(bean.getName(), bean.getKey());
-            allRunCount.incrementAndGet();
+        }
+        List<String> siteKey = SourceHealthManager.selectHealthyOrFallback(candidateKeys, title);
+        allRunCount.set(siteKey.size());
+        if (siteKey.isEmpty()) {
+            showEmpty();
+            return;
         }
 
         for (String key : siteKey) {
@@ -420,6 +474,7 @@ public class FastSearchActivity extends BaseActivity {
                 try {
                     sourceViewModel.getSearch(key, title, requestId);
                 } catch (Exception ignored) {
+                    SourceHealthManager.recordFailure(key, title);
                 }
             })) {
                 searchData(null);
@@ -429,18 +484,20 @@ public class FastSearchActivity extends BaseActivity {
 
     // 向过滤栏添加有结果的spname
     private String addWordAdapterIfNeed(String key) {
+        if (key == null) return "";
         try {
             String name = "";
             for (String n : spNames.keySet()) {
-                if (spNames.get(n) == key) {
+                if (key.equals(spNames.get(n))) {
                     name = n;
+                    break;
                 }
             }
-            if (name == "") return key;
+            if (name.isEmpty()) return key;
 
             List<String> names = spListAdapter.getData();
             for (int i = 0; i < names.size(); ++i) {
-                if (name == names.get(i)) {
+                if (name.equals(names.get(i))) {
                     return key;
                 }
             }
@@ -456,25 +513,32 @@ public class FastSearchActivity extends BaseActivity {
         String lastSourceKey = "";
 
         if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
-            List<Movie.Video> data = new ArrayList<>();
+            List<Movie.Video> dedupedNew = new ArrayList<>();
             for (Movie.Video video : absXml.movie.videoList) {
-                data.add(video);
+                if (video == null) continue;
+                if (TitleNormalizer.isAdultContent(video.type, video.name)) continue;
+                if (M3u8AdRuleSet.getActive().isExcludedRecord(video.sourceKey, null, video.id)) continue;
                 if (!resultVods.containsKey(video.sourceKey)) {
                     resultVods.put(video.sourceKey, new ArrayList<Movie.Video>());
                 }
                 resultVods.get(video.sourceKey).add(video);
-                if (video.sourceKey != lastSourceKey) {
+                if (video.sourceKey != null && !video.sourceKey.equals(lastSourceKey)) {
                     lastSourceKey = this.addWordAdapterIfNeed(video.sourceKey);
+                }
+                if (searchAggregator == null || searchAggregator.add(video)) {
+                    dedupedNew.add(video);
                 }
             }
 
-            if (searchAdapter.getData().size() > 0) {
-                searchAdapter.addData(data);
-            } else {
-                showSuccess();
-                if (!isFilterMode)
-                    mGridView.setVisibility(View.VISIBLE);
-                searchAdapter.setNewData(data);
+            if (!dedupedNew.isEmpty()) {
+                if (searchAdapter.getData().size() > 0) {
+                    searchAdapter.addData(dedupedNew);
+                } else {
+                    showSuccess();
+                    if (!isFilterMode)
+                        mGridView.setVisibility(View.VISIBLE);
+                    searchAdapter.setNewData(dedupedNew);
+                }
             }
         }
 

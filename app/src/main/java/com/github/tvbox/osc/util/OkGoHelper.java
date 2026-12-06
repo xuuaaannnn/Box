@@ -88,6 +88,8 @@ public class OkGoHelper {
     }
 
     public static DnsOverHttps dnsOverHttps = null;
+    private static volatile Cache dohCache = null;
+    private static final Dns DYNAMIC_DNS = hostname -> getDns().lookup(hostname);
 
     public static ArrayList<String> dnsHttpsList = new ArrayList<>();
 
@@ -147,7 +149,9 @@ public class OkGoHelper {
             th.printStackTrace();
         }
         builder.connectionSpecs(getConnectionSpec());
-        builder.cache(new Cache(new File(App.getInstance().getCacheDir().getAbsolutePath(), "dohcache"), 10 * 1024 * 1024));
+        long dohCacheBytes = LowEndProfile.isLowEndDevice(App.getInstance()) ? 2 * 1024 * 1024L : 4 * 1024 * 1024L;
+        dohCache = new Cache(new File(App.getInstance().getCacheDir().getAbsolutePath(), "dohcache"), dohCacheBytes);
+        builder.cache(dohCache);
         OkHttpClient dohClient = builder.build();
         String dohUrl = getDohUrl(Hawk.get(HawkConfig.DOH_URL, 0));
         dnsOverHttps = new DnsOverHttps.Builder().client(dohClient).url(dohUrl.isEmpty() ? null : HttpUrl.get(dohUrl)).build();
@@ -156,17 +160,19 @@ public class OkGoHelper {
     static OkHttpClient defaultClient = null;
     static OkHttpClient noRedirectClient = null;
     private static volatile OkHttpClient m3u8ProxyClient = null;
-    /** m3u8 代理 2s 全调用超时，使用独立播放池；RemoteServer 总窗口约 4s。 */
-    private static final long M3U8_PROXY_CALL_TIMEOUT_MS = 2000;
+    /** m3u8 分片代理分段超时：避免 2s 全调用超时误杀高码率 1080p/4K 切片，同时保持快速断连。 */
+    private static final long M3U8_PROXY_CONNECT_TIMEOUT_MS = 3000;
+    private static final long M3U8_PROXY_READ_TIMEOUT_MS = 6000;
+    private static final long M3U8_PROXY_WRITE_TIMEOUT_MS = 4000;
+    private static final long M3U8_PROXY_CALL_TIMEOUT_MS = 12000;
 
     public static OkHttpClient getDefaultClient() {
         return defaultClient;
     }
 
     /**
-     * m3u8 分片代理（/m3u8-proxy）专用 client：2s 全调用硬超时（含 body），
-     * 不随全局 defaultClient 的超时调整而漂移；复用共享（有界）dispatcher/连接池，
-     * 避免每请求新建线程。懒加载双检锁，避免依赖 OkGoHelper.init() 的调用时序。
+     * m3u8 分片代理（/m3u8-proxy）专用 client：独立播放连接池 + 分段 connect/read/call 超时，
+     * 不随全局 defaultClient 漂移；懒加载双检锁，避免依赖 OkGoHelper.init() 的调用时序。
      */
     public static OkHttpClient getM3u8ProxyClient() {
         OkHttpClient client = m3u8ProxyClient;
@@ -175,9 +181,9 @@ public class OkGoHelper {
             // 极端并发下可能重复构建，代价仅为多一个临时 client 实例，可接受
             OkHttpClient built = newPlaybackBuilder()
                     .callTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                    .connectTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                    .readTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                    .writeTimeout(M3U8_PROXY_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .connectTimeout(M3U8_PROXY_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .readTimeout(M3U8_PROXY_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .writeTimeout(M3U8_PROXY_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                     .build();
             synchronized (OkGoHelper.class) {
                 client = m3u8ProxyClient;
@@ -230,7 +236,7 @@ public class OkGoHelper {
                 .dispatcher(sharedDispatcher)
                 .connectionPool(sharedConnectionPool)
                 .connectionSpecs(getConnectionSpec())
-                .dns(getDns())
+                .dns(DYNAMIC_DNS)
                 .retryOnConnectionFailure(true);
         try {
             setOkHttpSsl(builder);
@@ -268,6 +274,14 @@ public class OkGoHelper {
     }
 
     public static void clearDnsCache() {
+        Cache cache = dohCache;
+        if (cache != null) {
+            try {
+                cache.evictAll();
+            } catch (Throwable ignored) {
+                // DNS cache eviction failure is non-fatal.
+            }
+        }
     }
 
     private static synchronized void setOkHttpSsl(OkHttpClient.Builder builder) {

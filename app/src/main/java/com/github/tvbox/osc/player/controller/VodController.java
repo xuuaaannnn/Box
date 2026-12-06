@@ -36,6 +36,7 @@ import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.bean.IJKCode;
 import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.bean.SourceBean;
+import com.github.tvbox.osc.core.playback.PlaybackContinuityRules;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.thirdparty.Kodi;
 import com.github.tvbox.osc.player.thirdparty.MXPlayer;
@@ -230,6 +231,10 @@ public class VodController extends BaseController {
                             mHandler.sendEmptyMessageDelayed(1004, 100);
                         break;
                     }
+                    case 1005: { // 防抖合并遥控器快进寻址
+                        commitRemoteSeek();
+                        break;
+                    }
                 }
             }
         };
@@ -288,6 +293,8 @@ public class VodController extends BaseController {
     LinearLayout mPauseBtn;
     ImageView mPauseImg;
     LinearLayout mNextBtn;
+    TextView mEpisodesBtn;
+    TextView mLineBtn;
     float mSpeed;
     LinearLayout mPlayerRetry;
 
@@ -396,6 +403,8 @@ public class VodController extends BaseController {
         mPauseBtn = findViewById(R.id.play_pause);
         mPauseImg = findViewById(R.id.play_pauseImg);
         mNextBtn = findViewById(R.id.play_next);
+        mEpisodesBtn = findViewById(R.id.play_episodes);
+        mLineBtn = findViewById(R.id.play_line);
         mPlayerRetry = findViewById(R.id.play_retry);
 
         // Fast Forward Buttons
@@ -565,6 +574,34 @@ public class VodController extends BaseController {
                 hideBottom();
             }
         });
+        mNextBtn.setOnLongClickListener(new OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                hideBottom();
+                if (listener != null) listener.selectEpisode();
+                return true;
+            }
+        });
+        if (mEpisodesBtn != null) {
+            mEpisodesBtn.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    FastClickCheckUtil.check(view);
+                    hideBottom();
+                    if (listener != null) listener.selectEpisode();
+                }
+            });
+        }
+        if (mLineBtn != null) {
+            mLineBtn.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    FastClickCheckUtil.check(view);
+                    hideBottom();
+                    if (listener != null) listener.selectPlayLine();
+                }
+            });
+        }
         // Button : SPEED of video --------------------------------------
         mFFwdBtn.setOnClickListener(new OnClickListener() {
             @Override
@@ -708,7 +745,7 @@ public class VodController extends BaseController {
             public void onClick(View view) {
                 FastClickCheckUtil.check(view);
                 try {
-                    int defaultPos = mPlayerConfig.getInt("pl");
+                    int currentPlayer = mPlayerConfig.getInt("pl");
                     ArrayList<Integer> players = new ArrayList<>();
                     players.add(0);  // System
                     players.add(1);  // IJK
@@ -725,6 +762,8 @@ public class VodController extends BaseController {
                     if (KodiExist) {
                         players.add(12);
                     }
+                    int defaultPos = players.indexOf(currentPlayer);
+                    if (defaultPos < 0) defaultPos = 0;
                     SelectDialog<Integer> dialog = new SelectDialog<>(mActivity);
                     dialog.setTip(HomeActivity.getRes().getString(R.string.dia_player));
                     dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<Integer>() {
@@ -1118,6 +1157,12 @@ public class VodController extends BaseController {
 
         void showDanmuSetting();
 
+        void selectEpisode();
+
+        void selectPlayLine();
+
+        void onPlaybackProgressTick(int positionMs, int durationMs);
+
     }
 
     public void setListener(VodControlListener listener) {
@@ -1146,6 +1191,9 @@ public class VodController extends BaseController {
                 skipEnd = false;
                 listener.playNext(true);
             }
+        }
+        if (listener != null && duration > 0 && position >= 0) {
+            listener.onPlaybackProgressTick(position, duration);
         }
         // takagen99 : Calculate finish time
         long TimeRemaining = mControlWrapper.getDuration() - mControlWrapper.getCurrentPosition();
@@ -1179,18 +1227,26 @@ public class VodController extends BaseController {
     private boolean simSlideStart = false;
     private int simSeekPosition = 0;
     private long simSlideOffset = 0;
+    private int simSlideRepeatCount = 0;
     private int tapDirection;
     private long lastSlideTime = 0;
 
     public void tvSlideStop() {
         if (!simSlideStart)
             return;
+        mHandler.removeMessages(1005);
+        mHandler.sendEmptyMessageDelayed(1005, PlaybackContinuityRules.REMOTE_SEEK_COALESCE_MS);
+    }
+
+    private void commitRemoteSeek() {
+        if (!simSlideStart) return;
         mControlWrapper.seekTo(simSeekPosition);
         if (!mControlWrapper.isPlaying())
             mControlWrapper.start();
         simSlideStart = false;
         simSeekPosition = 0;
         simSlideOffset = 0;
+        simSlideRepeatCount = 0;
     }
 
     public void tvSlideStart(int dir) {
@@ -1198,26 +1254,26 @@ public class VodController extends BaseController {
         if (duration <= 0)
             return;
 
+        mHandler.removeMessages(1005);
         long currentTime = System.currentTimeMillis();
-        final int baseSkip = 10000; // 基础跳转10秒
-        final float accelerationFactor = 1.5f; // 连续操作时的加速因子
-        final long threshold = 500; // 操作间隔阈值500ms
+        final long threshold = 500L;
 
         if (!simSlideStart) {
             simSlideStart = true;
-            simSlideOffset = (long) baseSkip * dir;
+            simSlideRepeatCount = 0;
+            simSlideOffset = PlaybackContinuityRules.remoteSeekStepMs(0) * dir;
         } else {
             if (currentTime - lastSlideTime <= threshold) {
-                simSlideOffset += (baseSkip * accelerationFactor * dir);
+                simSlideRepeatCount++;
+                simSlideOffset += PlaybackContinuityRules.remoteSeekStepMs(simSlideRepeatCount) * dir;
             } else {
-                simSlideOffset = (long) baseSkip * dir;
+                simSlideRepeatCount = 0;
+                simSlideOffset = PlaybackContinuityRules.remoteSeekStepMs(0) * dir;
             }
         }
         lastSlideTime = currentTime;
         int currentPosition = (int) mControlWrapper.getCurrentPosition();
-        int position = (int) (currentPosition + simSlideOffset);
-        if (position > duration) position = duration;
-        if (position < 0) position = 0;
+        int position = (int) PlaybackContinuityRules.clampSeekTarget(currentPosition + simSlideOffset, duration);
         updateSeekUI(currentPosition, position, duration);
         simSeekPosition = position;
     }

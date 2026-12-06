@@ -90,9 +90,14 @@ import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.M3U8;
 import com.github.tvbox.osc.util.MD5;
+import com.github.tvbox.osc.util.PlaybackAssistant;
 import com.github.tvbox.osc.util.PlayerHelper;
+import com.github.tvbox.osc.util.SourceHealthManager;
 import com.github.tvbox.osc.core.playback.BoundedPreparationQueue;
+import com.github.tvbox.osc.core.playback.NextEpisodePreloadCache;
+import com.github.tvbox.osc.core.playback.PlaybackContinuityRules;
 import com.github.tvbox.osc.core.playback.PlaybackGeneration;
+import com.github.tvbox.osc.core.playback.SwitchBudget;
 import com.github.tvbox.osc.core.playback.PreparedPlaylist;
 import com.github.tvbox.osc.core.player.PlaybackOrigin;
 import com.github.tvbox.osc.util.PlaybackResourceGuard;
@@ -284,6 +289,14 @@ public class PlayActivity extends BaseActivity {
         });
         mVideoView.setRenderedFirstFrameListener(() -> {
             if (playbackWatchdog != null) playbackWatchdog.onRenderedFirstFrame();
+            if (sourceKey != null) {
+                int[] size = mVideoView.getVideoSize();
+                int height = (size != null && size.length >= 2) ? size[1] : 0;
+                double startupSec = playStartedAtMs > 0L
+                        ? Math.max(0.05d, (android.os.SystemClock.elapsedRealtime() - playStartedAtMs) / 1000.0d)
+                        : 0.0d;
+                SourceHealthManager.recordSuccess(sourceKey, mVodInfo == null ? null : mVodInfo.id, startupSec, height);
+            }
         });
         mVideoView.setAudioPlaybackStartedListener(() -> {
             if (playbackWatchdog != null) playbackWatchdog.onAudioPlaybackStarted();
@@ -327,6 +340,32 @@ public class PlayActivity extends BaseActivity {
             public void showDanmuSetting() {
                 DanmuSettingDialog dialog = new DanmuSettingDialog(PlayActivity.this, mDanmuView);
                 dialog.show();
+            }
+
+            @Override
+            public void selectEpisode() {
+                PlaybackAssistant.showEpisodeDialog(PlayActivity.this, mVodInfo, absoluteIndex -> {
+                    preloadCache.invalidate();
+                    switchBudget.resetForEpisode();
+                    PlaybackAssistant.applyEpisodeIndex(mVodInfo, absoluteIndex);
+                    play(false);
+                });
+            }
+
+            @Override
+            public void selectPlayLine() {
+                PlaybackAssistant.showPlayLineDialog(PlayActivity.this, mVodInfo, (newPlayFlag, matchedIndex) -> {
+                    preloadCache.invalidate();
+                    switchBudget.resetForEpisode();
+                    mVodInfo.playFlag = newPlayFlag;
+                    PlaybackAssistant.applyEpisodeIndex(mVodInfo, matchedIndex);
+                    play(false);
+                });
+            }
+
+            @Override
+            public void onPlaybackProgressTick(int positionMs, int durationMs) {
+                handlePlaybackProgressTick(positionMs, durationMs);
             }
 
             @Override
@@ -704,6 +743,9 @@ public class PlayActivity extends BaseActivity {
     }
 
     void errorWithRetry(String err, boolean finish) {
+        if (sourceKey != null) {
+            SourceHealthManager.recordFailure(sourceKey, mVodInfo == null ? null : mVodInfo.id);
+        }
         if (!autoRetry()) {
             runOnUiThread(new Runnable() {
                 @Override
@@ -824,8 +866,7 @@ public class PlayActivity extends BaseActivity {
                                         proxyPurifiedM3u8(expectedSessionId, generation, finalforwardurl, content, upstreamHeaders);
                                     }
                                     @Override public String convertResponse(okhttp3.Response response) throws Throwable {
-                                        if (response.body() == null) throw new java.io.IOException("empty m3u8 response");
-                                        return response.body().string();
+                                        return PlaybackAssistant.readBoundedString(response, M3U8.MAX_PURIFY_CHARS);
                                     }
                                     @Override public void onError(Response<String> response) {
                                         super.onError(response);
@@ -836,8 +877,7 @@ public class PlayActivity extends BaseActivity {
                                 });
                     }
                     @Override public String convertResponse(okhttp3.Response response) throws Throwable {
-                        if (response.body() == null) throw new java.io.IOException("empty m3u8 response");
-                        return response.body().string();
+                        return PlaybackAssistant.readBoundedString(response, M3U8.MAX_PURIFY_CHARS);
                     }
                     @Override public void onError(Response<String> response) {
                         super.onError(response);
@@ -857,15 +897,17 @@ public class PlayActivity extends BaseActivity {
         m3u8PreparationQueue.submit(
                 () -> isPlaybackActive(expectedSessionId) && RemoteServer.isPlaybackActive(generation),
                 () -> {
-                    M3U8.PurifyOutcome outcome = M3U8.purifyDetailed(baseUrl, content);
+                    M3U8.PurifyOutcome outcome = M3U8.purifyDetailed(baseUrl, content, sourceKey);
                     PlaybackTrace.event(expectedSessionId, "M3U8_PURIFY_RESULT", "mode=" + outcome.mode + " ads=" + outcome.adCount
                             + " ms=" + outcome.costMs + (outcome.error.length() == 0 ? "" : " error=" + outcome.error));
                     PlaybackTrace.dumpPlaylist(expectedSessionId, "raw", content);
                     if (outcome.content != null) PlaybackTrace.dumpPlaylist(expectedSessionId, "purified", outcome.content);
+                    String effectivePlaylist = outcome.content == null ? content : outcome.content;
+                    PlaybackAssistant.warmFirstSegmentAsync(M3U8.resolveAll(baseUrl, effectivePlaylist), headers);
                     Map<String, String> targets = new LinkedHashMap<>();
                     String proxyBase = "http://127.0.0.1:" + RemoteServer.serverPort + "/m3u8-proxy/" + expectedSessionId + "/";
                     String proxyContent = M3U8.resolveAndProxySegments(baseUrl,
-                            outcome.content == null ? content : outcome.content, upstream -> {
+                            effectivePlaylist, upstream -> {
                                 String id = java.util.UUID.randomUUID().toString();
                                 targets.put(id, upstream);
                                 return proxyBase + id;
@@ -923,7 +965,7 @@ public class PlayActivity extends BaseActivity {
                             extPlay = false;
                             if (playerType >= 10) {
                                 PlaybackTrace.event(expectedSessionId, "EXTERNAL_PLAYER", "player=" + playerType);
-                                VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.playIndex);
+                                VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.getplayIndex());
                                 String playTitle = mVodInfo.name + " : " + vs.name;
                                 setTip("调用外部播放器" + PlayerHelper.getPlayerName(playerType) + "进行播放", true, false);
                                 boolean callResult = false;
@@ -1518,6 +1560,38 @@ public class PlayActivity extends BaseActivity {
     }
 
     private int autoRetryCount = 0;
+    private final SwitchBudget switchBudget = new SwitchBudget();
+    private final NextEpisodePreloadCache preloadCache = new NextEpisodePreloadCache();
+    private boolean nextEpisodePreloadTriggered = false;
+    private boolean upNextToastShown = false;
+    private boolean rolloverRecorded = false;
+    private volatile long playStartedAtMs = 0L;
+
+    private void handlePlaybackProgressTick(int positionMs, int durationMs) {
+        if (mVodInfo == null || mVodInfo.seriesMap == null || durationMs <= 0) return;
+        long nowMs = android.os.SystemClock.elapsedRealtime();
+        switchBudget.onHealthyPlaybackTick(nowMs);
+        List<VodInfo.VodSeries> list = mVodInfo.seriesMap.get(mVodInfo.playFlag);
+        boolean hasNext = list != null && mVodInfo.getplayIndex() + 1 < list.size();
+        if (PlaybackContinuityRules.shouldPreloadNextEpisode(positionMs, durationMs, hasNext, nextEpisodePreloadTriggered)) {
+            nextEpisodePreloadTriggered = true;
+            PlaybackAssistant.preloadNextEpisodeAsync(mVodInfo, sourceKey, lastPlaybackHeaders,
+                    preloadCache, preloadCache.currentRevision());
+        }
+        int et = mVodPlayerCfg == null ? 0 : mVodPlayerCfg.optInt("et", 0);
+        int upNextSec = PlaybackContinuityRules.upNextCountdownSeconds(positionMs, durationMs, et, hasNext);
+        if (upNextSec > 0 && !upNextToastShown) {
+            upNextToastShown = true;
+            VodInfo.VodSeries next = list.get(mVodInfo.getplayIndex() + 1);
+            Toast.makeText(this, "即将播放下一集：" + (next == null ? "" : next.name), Toast.LENGTH_SHORT).show();
+        }
+        if (!rolloverRecorded && PlaybackContinuityRules.shouldRolloverToNextEpisode(positionMs, durationMs, hasNext)) {
+            rolloverRecorded = true;
+            if (progressKey != null) CacheManager.delete(MD5.string2MD5(progressKey), 0);
+            String nextKey = mVodInfo.sourceKey + mVodInfo.id + mVodInfo.playFlag + (mVodInfo.getplayIndex() + 1);
+            CacheManager.save(MD5.string2MD5(nextKey), 0L);
+        }
+    }
 
     boolean autoRetry() {
         switchPlayer();
@@ -1531,6 +1605,22 @@ public class PlayActivity extends BaseActivity {
             return true;
         } else {
             autoRetryCount = 0;
+            long nowMs = android.os.SystemClock.elapsedRealtime();
+            if (mVodInfo != null && mVodInfo.playFlag != null) {
+                switchBudget.recordFailure(mVodInfo.playFlag, nowMs);
+            }
+            PlaybackAssistant.LineSwitchCandidate candidate =
+                    PlaybackAssistant.findNextHealthyPlayLine(mVodInfo, switchBudget, nowMs);
+            if (candidate != null) {
+                switchBudget.recordAutoSwitch(nowMs);
+                preloadCache.invalidate();
+                mVodInfo.playFlag = candidate.playFlag;
+                PlaybackAssistant.applyEpisodeIndex(mVodInfo, candidate.episodeIndex);
+                runOnUiThread(() -> Toast.makeText(mContext,
+                        "当前线路异常，已自动切换至 " + candidate.playFlag, Toast.LENGTH_SHORT).show());
+                play(false);
+                return true;
+            }
             return false;
         }
     }
@@ -1565,6 +1655,10 @@ public class PlayActivity extends BaseActivity {
     }
 
     public void play(boolean reset) {
+        playStartedAtMs = android.os.SystemClock.elapsedRealtime();
+        nextEpisodePreloadTriggered = false;
+        upNextToastShown = false;
+        rolloverRecorded = false;
         VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.getplayIndex());
         String previousPlaySessionId = playSessionId;
         stopParse();

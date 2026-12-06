@@ -3,11 +3,11 @@ package com.github.tvbox.osc.util;
 import android.webkit.WebResourceResponse;
 
 import java.io.ByteArrayInputStream;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class AdBlocker {
-    private static final List<String> AD_HOSTS = new ArrayList<>();
+    private static final List<String> AD_HOSTS = new CopyOnWriteArrayList<>();
 
     public static void clear() {
         AD_HOSTS.clear();

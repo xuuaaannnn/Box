@@ -239,34 +239,41 @@ public class HomeActivity extends BaseActivity {
                 return !((GridFragment) baseLazyFragment).isLoad();
             }
         });
-        // Button : TVBOX >> Delete Cache / Longclick to Refresh Source --
+        // Button : TVBOX >> Delete Cache (with confirmation) / Longclick to Refresh Source --
         tvName.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
-                File dir = getCacheDir();
-                FileUtils.recursiveDelete(dir);
-                dir = getExternalCacheDir();
-                FileUtils.recursiveDelete(dir);
-                Toast.makeText(HomeActivity.this, getString(R.string.hm_cache_del), Toast.LENGTH_SHORT).show();
-                if(dataInitOk && jarInitOk){
-                    String cspCachePath = FileUtils.getFilePath()+"/csp/";
-                    String jarUrl=ApiConfig.get().getSpider();
-                    File cspCacheDir = new File(cspCachePath + MD5.string2MD5(jarUrl)+".jar");
-                    if (!cspCacheDir.exists()){
-                        reloadHome();
-                        return;
-                    }
-                    new Thread(() -> {
-                        try {
-                            FileUtils.deleteFile(cspCacheDir);
-                            ApiConfig.get().clearJarLoader();
-                            reloadHome();
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                        }
-                    }).start();
-                }
+                new androidx.appcompat.app.AlertDialog.Builder(HomeActivity.this)
+                        .setTitle("清理缓存")
+                        .setMessage("确认清理本地缓存并重新加载首页？")
+                        .setPositiveButton("确定", (dialog, which) -> {
+                            File dir = getCacheDir();
+                            FileUtils.recursiveDelete(dir);
+                            dir = getExternalCacheDir();
+                            FileUtils.recursiveDelete(dir);
+                            Toast.makeText(HomeActivity.this, getString(R.string.hm_cache_del), Toast.LENGTH_SHORT).show();
+                            if (dataInitOk && jarInitOk) {
+                                String cspCachePath = FileUtils.getFilePath() + "/csp/";
+                                String jarUrl = ApiConfig.get().getSpider();
+                                File cspCacheDir = new File(cspCachePath + MD5.string2MD5(jarUrl) + ".jar");
+                                if (!cspCacheDir.exists()) {
+                                    reloadHome();
+                                    return;
+                                }
+                                new Thread(() -> {
+                                    try {
+                                        FileUtils.deleteFile(cspCacheDir);
+                                        ApiConfig.get().clearJarLoader();
+                                        reloadHome();
+                                    } catch (Exception e) {
+                                        e.printStackTrace();
+                                    }
+                                }).start();
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
             }
         });
         tvName.setOnLongClickListener(new View.OnLongClickListener() {

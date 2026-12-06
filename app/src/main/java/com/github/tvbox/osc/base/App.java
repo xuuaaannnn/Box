@@ -72,8 +72,6 @@ public class App extends MultiDexApplication {
         OkGoHelper.init();
         // 闭关检查模式
         XXPermissions.setCheckMode(false);
-        // Get EPG Info
-        EpgUtil.init();
         // 初始化Web服务器
         ControlManager.init(this);
         //初始化数据库
@@ -95,16 +93,27 @@ public class App extends MultiDexApplication {
         }
         PlayerHelper.init();
 
-        // Delete Cache
-        /*File dir = getCacheDir();
-        FileUtils.recursiveDelete(dir);
-        dir = getExternalCacheDir();
-        FileUtils.recursiveDelete(dir);*/
-
-        FileUtils.cleanPlayerCache();
-
-        // Add JS support
-        QuickJSLoader.init();
+        // Defer non-critical cold-start I/O and runtime init off the main thread for low-end TV boxes.
+        Thread warmupThread = new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            try {
+                FileUtils.cleanPlayerCache();
+            } catch (Throwable ignored) {
+                // Best-effort cache cleanup.
+            }
+            try {
+                QuickJSLoader.init();
+            } catch (Throwable ignored) {
+                // QuickJS also initializes lazily on spider load.
+            }
+            try {
+                EpgUtil.init();
+            } catch (Throwable ignored) {
+                // EPG data also loads lazily in getEpgInfo().
+            }
+        }, "box-startup-warmup");
+        warmupThread.setDaemon(true);
+        warmupThread.start();
 
         // add font support, my tv embed font not include emoji
         String extStorageDir = Environment.getExternalStorageDirectory().getAbsolutePath();
@@ -185,6 +194,7 @@ public class App extends MultiDexApplication {
         super.onTerminate();
         JsLoader.destroy();
         IjkPlayer.shutdownReleaseQueue();
+        com.github.tvbox.osc.util.SourceHealthManager.flushNowAsync();
     }
 
     public void setDashData(String data) {
