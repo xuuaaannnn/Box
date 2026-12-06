@@ -3,7 +3,7 @@ package com.github.tvbox.osc.util;
 import com.github.catvod.crawler.JarLoader;
 import com.github.catvod.crawler.JsLoader;
 import com.github.catvod.crawler.Spider;
-import com.github.catvod.crawler.pyLoader;
+import com.github.catvod.crawler.python.IPyLoader;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.core.source.SourceProxyRouter;
@@ -30,7 +30,7 @@ public final class SourceRuntimeRegistry {
     }
 
     public static Spider resolveSpider(SourceBean sourceBean, JsLoader jsLoader,
-                                       pyLoader pythonLoader, JarLoader jarLoader) {
+                                       IPyLoader pythonLoader, JarLoader jarLoader) {
         if (sourceBean == null) return null;
         markActiveSource(sourceBean.getKey());
         SourceProxyRouter.RuntimeKind kind = SourceProxyRouter.runtimeForApi(sourceBean.getApi());
@@ -44,7 +44,7 @@ public final class SourceRuntimeRegistry {
     }
 
     public static Object[] dispatchLocalProxy(Map<String, String> params, ApiConfig config,
-                                              JsLoader jsLoader, pyLoader pythonLoader, JarLoader jarLoader) {
+                                              JsLoader jsLoader, IPyLoader pythonLoader, JarLoader jarLoader) {
         SourceBean home = config == null ? null : config.getHomeSourceBean();
         String homeKey = home == null ? "" : home.getKey();
         SourceProxyRouter.RouteDecision decision = SourceProxyRouter.route(
