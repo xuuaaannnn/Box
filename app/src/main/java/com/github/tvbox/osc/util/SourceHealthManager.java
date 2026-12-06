@@ -72,6 +72,11 @@ public final class SourceHealthManager {
         return STORE.isCircuitOpen(sourceKey, System.currentTimeMillis());
     }
 
+    public static double score(String sourceKey) {
+        ensureLoaded();
+        return STORE.score(sourceKey, null, System.currentTimeMillis());
+    }
+
     public static void flushNowAsync() {
         if (!STORE.isDirty()) return;
         lastFlushAtMs = System.currentTimeMillis();

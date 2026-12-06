@@ -1,14 +1,9 @@
 package com.github.tvbox.osc.ui.fragment;
 
-import android.annotation.SuppressLint;
-import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.net.Uri;
-import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -16,140 +11,60 @@ import android.os.Message;
 import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.webkit.ConsoleMessage;
-import android.webkit.CookieManager;
-import android.webkit.JsPromptResult;
-import android.webkit.JsResult;
-import android.webkit.SslErrorHandler;
-import android.webkit.ValueCallback;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
-import androidx.media3.common.Player;
-import androidx.media3.common.text.Cue;
-import androidx.recyclerview.widget.DiffUtil;
 
-import com.github.catvod.crawler.Spider;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.base.BaseLazyFragment;
 import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.bean.SourceBean;
-import com.github.tvbox.osc.bean.SubtitleBean;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.cache.CacheManager;
 import com.github.tvbox.osc.event.PlaybackFirstFrameEvent;
 import com.github.tvbox.osc.event.RefreshEvent;
-import com.github.tvbox.osc.player.EXOmPlayer;
-import com.github.tvbox.osc.player.IjkmPlayer;
 import com.github.tvbox.osc.player.MyVideoView;
-import xyz.doikki.videoplayer.player.AndroidMediaPlayer;
-import com.github.tvbox.osc.player.TrackInfo;
-import com.github.tvbox.osc.player.TrackInfoBean;
 import com.github.tvbox.osc.player.controller.VodController;
+import com.github.tvbox.osc.player.session.MediaResolveCoordinator;
 import com.github.tvbox.osc.player.session.PlaybackSessionCoordinator;
-import com.github.tvbox.osc.player.danmu.Parser;
-import com.github.tvbox.osc.player.thirdparty.Kodi;
-import com.github.tvbox.osc.player.thirdparty.MXPlayer;
-import com.github.tvbox.osc.player.thirdparty.ReexPlayer;
+import com.github.tvbox.osc.player.session.TrackAndSubtitleCoordinator;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.server.RemoteServer;
-import com.github.tvbox.osc.subtitle.model.Subtitle;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
-import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
-import com.github.tvbox.osc.ui.dialog.DanmuSettingDialog;
-import com.github.tvbox.osc.ui.dialog.SearchSubtitleDialog;
-import com.github.tvbox.osc.ui.dialog.SelectDialog;
-import com.github.tvbox.osc.ui.dialog.SubtitleDialog;
-import com.github.tvbox.osc.util.AdBlocker;
-import com.github.tvbox.osc.util.AppExecutors;
-import com.github.tvbox.osc.util.DefaultConfig;
-import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.FeatureFlags;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.HawkUtils;
-import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.M3U8;
 import com.github.tvbox.osc.util.MD5;
-import com.github.tvbox.osc.util.parser.SuperParse;
 import com.github.tvbox.osc.util.PlayerHelper;
-import com.github.tvbox.osc.util.PlaybackAssistant;
-import com.github.tvbox.osc.util.SourceHealthManager;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.util.PlaybackWatchdog;
-import com.github.tvbox.osc.core.playback.BoundedPreparationQueue;
-import com.github.tvbox.osc.core.playback.NextEpisodePreloadCache;
-import com.github.tvbox.osc.core.playback.PlaybackContinuityRules;
 import com.github.tvbox.osc.core.playback.PlaybackGeneration;
-import com.github.tvbox.osc.core.playback.PreparedPlaylist;
-import com.github.tvbox.osc.core.playback.SwitchBudget;
 import com.github.tvbox.osc.core.player.PlaybackOrigin;
 import com.github.tvbox.osc.util.PlaybackResourceGuard;
-import com.github.tvbox.osc.util.StringUtils;
-import com.github.tvbox.osc.util.SubtitleHelper;
-import com.github.tvbox.osc.util.VideoParseRuler;
-import com.github.tvbox.osc.util.XWalkUtils;
 import com.github.tvbox.osc.util.thunder.Jianpian;
 import com.github.tvbox.osc.util.thunder.Thunder;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
-import com.lzy.okgo.OkGo;
-import com.lzy.okgo.callback.AbsCallback;
-import com.lzy.okgo.model.HttpHeaders;
-import com.lzy.okgo.model.Response;
-import com.obsez.android.lib.filechooser.ChooserDialog;
 import com.orhanobut.hawk.Hawk;
 
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
-import org.jetbrains.annotations.NotNull;
-import org.json.JSONException;
 import org.json.JSONObject;
-import org.xwalk.core.XWalkJavascriptResult;
-import org.xwalk.core.XWalkResourceClient;
-import org.xwalk.core.XWalkSettings;
-import org.xwalk.core.XWalkUIClient;
-import org.xwalk.core.XWalkView;
-import org.xwalk.core.XWalkWebResourceRequest;
-import org.xwalk.core.XWalkWebResourceResponse;
 
-import java.io.ByteArrayInputStream;
-import java.io.File;
-import java.net.URLEncoder;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.atomic.AtomicInteger;
 
-import master.flame.danmaku.danmaku.model.BaseDanmaku;
-import master.flame.danmaku.danmaku.model.IDisplayer;
-import master.flame.danmaku.danmaku.model.android.DanmakuContext;
-import master.flame.danmaku.ui.widget.DanmakuView;
-import me.jessyan.autosize.AutoSize;
-import tv.danmaku.ijk.media.player.IMediaPlayer;
-import tv.danmaku.ijk.media.player.IjkTimedText;
-import xyz.doikki.videoplayer.player.AbstractPlayer;
-import xyz.doikki.videoplayer.player.ProgressManager;
+import me.jessyan.autosize.internal.CustomAdapt;
 
 public class PlayFragment extends BaseLazyFragment {
     public MyVideoView mVideoView;
@@ -160,20 +75,22 @@ public class PlayFragment extends BaseLazyFragment {
     private SourceViewModel sourceViewModel;
     private Handler mHandler;
 
-    ExecutorService executorService;
     private PlaybackSessionCoordinator sessionCoordinator;
+    private TrackAndSubtitleCoordinator trackCoordinator;
+    private MediaResolveCoordinator resolveCoordinator;
 
     private PlaybackSessionCoordinator coordinator() {
         if (sessionCoordinator == null) {
             sessionCoordinator = new PlaybackSessionCoordinator(PLAYBACK_OWNER, new PlaybackSessionCoordinator.Host() {
                 @Override public Context context() { return getActivity(); }
-                @Override public android.app.Activity activity() { return getActivity(); }
+                @Override public Activity activity() { return getActivity(); }
                 @Override public VodInfo vodInfo() { return mVodInfo; }
                 @Override public String sourceKey() { return sourceKey; }
                 @Override public JSONObject playerConfig() { return mVodPlayerCfg; }
                 @Override public String progressKey() { return progressKey; }
                 @Override public long videoDuration() { return videoDuration; }
                 @Override public HashMap<String, String> lastPlaybackHeaders() { return lastPlaybackHeaders; }
+                @Override public String activeSessionId() { return playSessionId; }
                 @Override public boolean isSessionActive(String expectedSessionId) { return isPlaybackActive(expectedSessionId); }
                 @Override public void onPlayReadyUrl(String expectedSessionId, String url, HashMap<String, String> headers) {
                     startPlayUrl(expectedSessionId, url, headers);
@@ -181,8 +98,8 @@ public class PlayFragment extends BaseLazyFragment {
                 @Override public void onPlayEpisodeOrLineChanged() { play(false); }
                 @Override public void onReplayCurrent() { play(false); }
                 @Override public void onSwitchPlayerKernel() { switchPlayer(); }
-                @Override public boolean hasSniffedCandidate() { return loadFoundVideoUrls != null && loadFoundVideoUrls.size() > 0; }
-                @Override public void onDrainSniffedCandidate() { autoRetryFromLoadFoundVideoUrls(); }
+                @Override public boolean hasSniffedCandidate() { return resolver().hasSniffedCandidate(); }
+                @Override public void onDrainSniffedCandidate() { resolver().drainNextSniffedCandidate(); }
                 @Override public void onTip(String msg, boolean loading, boolean err) { setTip(msg, loading, err); }
                 @Override public void onToast(String msg) {
                     if (getActivity() != null) {
@@ -193,9 +110,60 @@ public class PlayFragment extends BaseLazyFragment {
         }
         return sessionCoordinator;
     }
-    private DanmakuView mDanmuView;
-    private DanmakuContext mDanmakuContext;
-    private String danmuText;
+
+    private MediaResolveCoordinator resolver() {
+        if (resolveCoordinator == null) {
+            resolveCoordinator = new MediaResolveCoordinator("play-fragment", new MediaResolveCoordinator.Host() {
+                @Override public Context context() { return mContext; }
+                @Override public Activity activity() { return getActivity(); }
+                @Override public CustomAdapt customAdapt() { return PlayFragment.this; }
+                @Override public Handler handler() { return mHandler; }
+                @Override public VodController controller() { return mController; }
+                @Override public SourceBean sourceBean() { return sourceBean; }
+                @Override public String activeSessionId() { return playSessionId; }
+                @Override public boolean isSessionActive(String expectedSessionId) { return isPlaybackActive(expectedSessionId); }
+                @Override public boolean isHostAlive() { return isAdded() && getActivity() != null && !getActivity().isFinishing(); }
+                @Override public void onCancelUpstreamFetch() {
+                    if (sourceViewModel != null) sourceViewModel.cancelPlay();
+                    if (sessionCoordinator != null) sessionCoordinator.cancelM3u8Fetch(playSessionId);
+                }
+                @Override public void onResolvedPlayUrl(String expectedSessionId, String url, HashMap<String, String> headers) {
+                    playUrl(expectedSessionId, url, headers);
+                }
+                @Override public void onResolvedSegmentedUrls(String expectedSessionId, List<String> urls, HashMap<String, String> headers) {
+                    videoSegmentationURL.clear();
+                    videoSegmentationURL.addAll(urls);
+                    startPlayUrl(expectedSessionId, urls.get(0), headers);
+                }
+                @Override public void onParseError(String message, boolean finish) { errorWithRetry(message, finish); }
+                @Override public void onTip(String msg, boolean loading, boolean err) { setTip(msg, loading, err); }
+                @Override public void onToast(String msg) {
+                    if (getActivity() != null) {
+                        getActivity().runOnUiThread(() -> Toast.makeText(getActivity(), msg, Toast.LENGTH_SHORT).show());
+                    }
+                }
+            });
+        }
+        return resolveCoordinator;
+    }
+
+    private TrackAndSubtitleCoordinator tracks() {
+        if (trackCoordinator == null) {
+            trackCoordinator = new TrackAndSubtitleCoordinator("play-fragment", new TrackAndSubtitleCoordinator.Host() {
+                @Override public Context context() { return mContext; }
+                @Override public Activity activity() { return getActivity(); }
+                @Override public MyVideoView videoView() { return mVideoView; }
+                @Override public VodController controller() { return mController; }
+                @Override public VodInfo vodInfo() { return mVodInfo; }
+                @Override public String activeSessionId() { return playSessionId; }
+                @Override public boolean isHostAlive() { return isAdded() && getActivity() != null && !getActivity().isFinishing(); }
+                @Override public boolean isInPictureInPictureMode() {
+                    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && mActivity != null && mActivity.isInPictureInPictureMode();
+                }
+            });
+        }
+        return trackCoordinator;
+    }
 
     private String videoURL;
     private long videoDuration = -1;
@@ -209,17 +177,17 @@ public class PlayFragment extends BaseLazyFragment {
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void refresh(RefreshEvent event) {
         if (event.type == RefreshEvent.TYPE_SUBTITLE_SIZE_CHANGE) {
-            mController.mSubtitleView.setTextSize((int) event.obj);
+            tracks().setSubtitleTextSize((int) event.obj);
         }
         if (event.type == RefreshEvent.TYPE_SET_DANMU_SETTINGS) {
-            setDanmuViewSettings((Boolean) event.obj);
+            tracks().applyDanmuSettings((Boolean) event.obj);
         }
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onPlaybackFirstFrame(PlaybackFirstFrameEvent event) {
         if (event == null || !TextUtils.equals(event.sessionId, playSessionId)) return;
-        prepareDanmuAfterFirstFrame();
+        tracks().prepareDanmuAfterFirstFrame();
     }
 
     @Override
@@ -227,42 +195,7 @@ public class PlayFragment extends BaseLazyFragment {
         initView();
         initViewModel();
         initData();
-        initDanmuView();
-    }
-    private void initDanmuView() {
-        mDanmuView  = findViewById(R.id.danmaku);
-        mDanmakuContext = DanmakuContext.create();
-        mVideoView.setDanmuView(mDanmuView);
-    }
-
-    private void setDanmuViewSettings(boolean reload) {
-        float speed = HawkUtils.getDanmuSpeed();
-        float alpha = HawkUtils.getDanmuAlpha();
-        float sizeScale = HawkUtils.getDanmuSizeScale();
-        int maxLine = HawkUtils.getDanmuMaxLine();
-        HashMap<Integer, Integer> maxLines = new HashMap<>();
-        maxLines.put(BaseDanmaku.TYPE_FIX_TOP, maxLine);
-        maxLines.put(BaseDanmaku.TYPE_SCROLL_RL, maxLine);
-        maxLines.put(BaseDanmaku.TYPE_SCROLL_LR, maxLine);
-        maxLines.put(BaseDanmaku.TYPE_FIX_BOTTOM, maxLine);
-        mDanmakuContext.setMaximumLines(maxLines).setScrollSpeedFactor(speed).setDanmakuTransparency(alpha).setScaleTextSize(sizeScale);
-        mDanmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, 3).setDanmakuMargin(8);
-        if (reload){
-            if (executorService != null){
-                executorService.shutdownNow();
-                executorService = null;
-            }
-            executorService = AppExecutors.newSingle("play-fragment-danmu");
-            executorService.execute(() -> {
-                mDanmuView.release();
-                mDanmuView.prepare(new Parser(danmuText), mDanmakuContext);
-                App.post(()->{
-                    if(mVideoView!=null && mVideoView.isPlaying()){
-                        mDanmuView.seekTo(mVideoView.getCurrentPosition());
-                    }
-                });
-            });
-        }
+        tracks().attachDanmuView(findViewById(R.id.danmaku));
     }
 
     public VodController getVodController() {
@@ -326,9 +259,7 @@ public class PlayFragment extends BaseLazyFragment {
 
             @Override
             public void showDanmuSetting() {
-                final DetailActivity activity = (DetailActivity) mActivity;
-                DanmuSettingDialog dialog = new DanmuSettingDialog(activity, mDanmuView);
-                dialog.show();
+                tracks().showDanmuSetting();
             }
 
             @Override
@@ -343,7 +274,7 @@ public class PlayFragment extends BaseLazyFragment {
 
             @Override
             public void onPlaybackProgressTick(int positionMs, int durationMs) {
-                coordinator().onProgressTick(positionMs, durationMs);
+                coordinator().onProgressTick(mVideoView, positionMs, durationMs);
             }
 
             @Override
@@ -380,7 +311,7 @@ public class PlayFragment extends BaseLazyFragment {
             @Override
             public void changeParse(ParseBean pb) {
                 coordinator().resetRetryCounter();
-                doParse(pb);
+                resolver().doParse(pb);
             }
 
             @Override
@@ -402,16 +333,12 @@ public class PlayFragment extends BaseLazyFragment {
 
             @Override
             public void selectSubtitle() {
-                try {
-                    selectMySubtitle();
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
+                tracks().openSubtitleDialog();
             }
 
             @Override
             public void selectAudioTrack() {
-                selectMyAudioTrack();
+                tracks().openAudioTrackPicker();
             }
 
             @Override
@@ -422,7 +349,7 @@ public class PlayFragment extends BaseLazyFragment {
             @Override
             public void prepared() {
                 PlaybackTrace.event(playSessionId, "PLAYER_PREPARED", "origin=" + playbackOrigin);
-                initSubtitleView();
+                tracks().bindSubtitlesOnPrepared(playSubtitle, subtitleCacheKey);
             }
 
             @Override
@@ -434,258 +361,6 @@ public class PlayFragment extends BaseLazyFragment {
         });
         mVideoView.setVideoController(mController);
         mVideoView.setmHandler(mHandler);
-    }
-
-    //设置字幕
-    void setSubtitle(String path) {
-        if (path != null && path.length() > 0) {
-            // 设置字幕
-            mController.mSubtitleView.setVisibility(View.GONE);
-            mController.mSubtitleView.setSubtitlePath(path);
-            mController.mSubtitleView.setVisibility(View.VISIBLE);
-        }
-    }
-
-    void selectMySubtitle() throws Exception {
-        SubtitleDialog subtitleDialog = new SubtitleDialog(getActivity());
-
-        subtitleDialog.setSubtitleViewListener(new SubtitleDialog.SubtitleViewListener() {
-        	@Override
-            public void setTextSize(int size) {
-                mController.mSubtitleView.setTextSize(size);
-            }@Override
-            public void setSubtitleDelay(int milliseconds) {
-                mController.mSubtitleView.setSubtitleDelay(milliseconds);
-            }@Override
-            public void selectInternalSubtitle() {
-                selectMyInternalSubtitle();
-            }@Override
-            public void setTextStyle(int style) {
-                setSubtitleViewTextStyle(style);
-            }
-        });
-        subtitleDialog.setSearchSubtitleListener(new SubtitleDialog.SearchSubtitleListener() {
-        	@Override
-            public void openSearchSubtitleDialog() {
-                SearchSubtitleDialog searchSubtitleDialog = new SearchSubtitleDialog(getActivity());
-                searchSubtitleDialog.setSubtitleLoader(new SearchSubtitleDialog.SubtitleLoader() {
-                	@Override
-                    public void loadSubtitle(SubtitleBean subtitle) {
-                    	if (!isAdded()) return;
-                        requireActivity().runOnUiThread(new Runnable() {
-                        	@Override
-                            public void run() {
-                                String zimuUrl = subtitle.getUrl();
-                                LOG.i("Remote SubtitleBean Url: " + zimuUrl);
-                                setSubtitle(zimuUrl); //设置字幕
-                                if (searchSubtitleDialog != null) {
-                                    searchSubtitleDialog.dismiss();
-                                }
-                            }
-                        });
-                    }
-                });
-              /*  EventBus.getDefault().register(searchSubtitleDialog);
-                searchSubtitleDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-                	@Override
-                    public void onDismiss(DialogInterface dialog) {
-                        EventBus.getDefault().unregister(dialog);
-                    }
-                });*/
-                if (mVodInfo.playFlag.contains("Ali") || mVodInfo.playFlag.contains("parse")) {
-                    searchSubtitleDialog.setSearchWord(mVodInfo.playNote);
-                } else {
-                    searchSubtitleDialog.setSearchWord(mVodInfo.name);
-                }
-                searchSubtitleDialog.show();
-            }
-        });
-        subtitleDialog.setLocalFileChooserListener(new SubtitleDialog.LocalFileChooserListener() {
-        	@Override
-            public void openLocalFileChooserDialog() {
-                new ChooserDialog(getActivity())
-                    .withFilter(false, false, "srt", "ass", "scc", "stl", "ttml")
-                    .withStartFile("/storage/emulated/0/Download")
-                    .withChosenListener(new ChooserDialog.Result() {
-	                    @Override
-	                    public void onChoosePath(String path, File pathFile) {
-	                        LOG.i("Local SubtitleBean Path: " + path);
-	                        setSubtitle(path); //设置字幕
-	                    }
-	                })
-                    .build()
-                    .show();
-            }
-        });
-        subtitleDialog.show();
-    }
-
-    void setSubtitleViewTextStyle(int style) {
-        SubtitleHelper.upTextStyle(mController.mSubtitleView,style);
-    }
-
-    void selectMyInternalSubtitle() {
-        AbstractPlayer mediaPlayer = mVideoView.getMediaPlayer();
-        TrackInfo trackInfo = null;
-
-        if (mediaPlayer instanceof EXOmPlayer) {
-            trackInfo = ((EXOmPlayer) mediaPlayer).getTrackInfo();
-        }
-        if (mediaPlayer instanceof IjkmPlayer) {
-            trackInfo = ((IjkmPlayer) mediaPlayer).getTrackInfo();
-        }
-
-        if (trackInfo == null) {
-            Toast.makeText(mContext, getString(R.string.vod_sub_na), Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        List<TrackInfoBean> bean = trackInfo.getSubtitle();
-        if (bean.size() < 1) {
-            Toast.makeText(mContext, getString(R.string.vod_sub_na), Toast.LENGTH_SHORT).show();
-            return;
-        }
-        SelectDialog<TrackInfoBean> dialog = new SelectDialog<>(getActivity());
-        dialog.setTip(getString(R.string.vod_sub_sel));
-        dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<TrackInfoBean>() {
-            @Override
-            public void click(TrackInfoBean value, int pos) {
-                mController.mSubtitleView.setVisibility(View.VISIBLE);
-                try {
-                    for (TrackInfoBean subtitle : bean) {
-                        subtitle.selected = subtitle.trackId == value.trackId;
-                    }
-                    mediaPlayer.pause();
-                    long progress = mediaPlayer.getCurrentPosition();//保存当前进度，ijk 切换轨道 会有快进几秒
-                    if (mediaPlayer instanceof IjkmPlayer) {
-                        mController.mSubtitleView.destroy();
-                        mController.mSubtitleView.clearSubtitleCache();
-                        mController.mSubtitleView.isInternal = true;
-                        ((IjkmPlayer) mediaPlayer).setTrack(value.trackId);
-                        new Handler().postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                mediaPlayer.seekTo(progress);
-                                mediaPlayer.start();
-                                mController.startProgress();
-                            }
-                        }, 800);
-                    }
-                    if (mediaPlayer instanceof EXOmPlayer) {
-                        mController.mSubtitleView.destroy();
-                        mController.mSubtitleView.clearSubtitleCache();
-                        mController.mSubtitleView.isInternal = true;
-                        ((EXOmPlayer) mediaPlayer).selectExoTrack(value);
-                        new Handler().postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                mediaPlayer.seekTo(progress);
-                                mediaPlayer.start();
-                                mController.startProgress();
-                            }
-                        }, 800);
-                    }
-                    dialog.dismiss();
-                } catch (Exception e) {
-                    LOG.e("切换内置字幕出错");
-                }
-            }
-
-            @Override
-            public String getDisplay(TrackInfoBean val) {
-                return val.name + (StringUtils.isEmpty(val.language) ? "" : " " + val.language);
-            }
-        }, new DiffUtil.ItemCallback<TrackInfoBean>() {
-            @Override
-            public boolean areItemsTheSame(@NonNull @NotNull TrackInfoBean oldItem, @NonNull @NotNull TrackInfoBean newItem) {
-                return oldItem.trackId == newItem.trackId;
-            }
-
-            @Override
-            public boolean areContentsTheSame(@NonNull @NotNull TrackInfoBean oldItem, @NonNull @NotNull TrackInfoBean newItem) {
-                return oldItem.trackId == newItem.trackId;
-            }
-        }, bean, trackInfo.getSubtitleSelected(false));
-        dialog.show();
-    }
-
-    void selectMyAudioTrack() {
-        AbstractPlayer mediaPlayer = mVideoView.getMediaPlayer();
-
-        TrackInfo trackInfo = null;
-        if (mediaPlayer instanceof IjkmPlayer) {
-            trackInfo = ((IjkmPlayer) mediaPlayer).getTrackInfo();
-        }
-        if (mediaPlayer instanceof EXOmPlayer) {
-            trackInfo = ((EXOmPlayer) mediaPlayer).getTrackInfo();
-        }
-        if (mediaPlayer instanceof AndroidMediaPlayer) {
-            trackInfo = ((AndroidMediaPlayer) mediaPlayer).getTrackInfo();
-        }
-
-        if (trackInfo == null) {
-            Toast.makeText(mContext, getString(R.string.vod_no_audio), Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        List<TrackInfoBean> bean = trackInfo.getAudio();
-        if (bean.size() < 1) {
-            Toast.makeText(mContext, getString(R.string.vod_no_audio), Toast.LENGTH_SHORT).show();
-            return;
-        }
-        SelectDialog<TrackInfoBean> dialog = new SelectDialog<>(getActivity());
-        dialog.setTip(getString(R.string.vod_audio));
-        dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<TrackInfoBean>() {
-            @Override
-            public void click(TrackInfoBean value, int pos) {
-                try {
-                    for (TrackInfoBean audio : bean) {
-                        audio.selected = audio.trackId == value.trackId;
-                    }
-                    mediaPlayer.pause();
-                    long progress = mediaPlayer.getCurrentPosition();//保存当前进度，ijk 切换轨道 会有快进几秒
-                    if (mediaPlayer instanceof IjkmPlayer) {
-                        ((IjkmPlayer) mediaPlayer).setTrack(value.trackId);
-                    }
-                    if (mediaPlayer instanceof EXOmPlayer) {
-                        ((EXOmPlayer) mediaPlayer).selectExoTrack(value);
-                    }
-                    if (mediaPlayer instanceof AndroidMediaPlayer) {
-                        ((AndroidMediaPlayer) mediaPlayer).setTrack(value.trackId);
-                    }
-                    new Handler().postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            mediaPlayer.seekTo(progress);
-                            mediaPlayer.start();
-                            mController.startProgress();
-                        }
-                    }, 800);
-                    dialog.dismiss();
-                } catch (Exception e) {
-                    LOG.e("切换音轨出错");
-                }
-            }
-
-            @Override
-            public String getDisplay(TrackInfoBean val) {
-                String name = val.name.replace("AUDIO,", "");
-                name = name.replace("N/A,", "");
-                name = name.replace(" ", "");
-                return name + (StringUtils.isEmpty(val.language) ? "" : " " + val.language);
-            }
-        }, new DiffUtil.ItemCallback<TrackInfoBean>() {
-            @Override
-            public boolean areItemsTheSame(@NonNull @NotNull TrackInfoBean oldItem, @NonNull @NotNull TrackInfoBean newItem) {
-                return oldItem.trackId == newItem.trackId;
-            }
-
-            @Override
-            public boolean areContentsTheSame(@NonNull @NotNull TrackInfoBean oldItem, @NonNull @NotNull TrackInfoBean newItem) {
-                return oldItem.trackId == newItem.trackId;
-            }
-        }, bean, trackInfo.getAudioSelected(false));
-        dialog.show();
     }
 
     void openMyVideo() {
@@ -731,30 +406,6 @@ public class PlayFragment extends BaseLazyFragment {
                 }
             });
         }
-    }
-
-    private boolean yxdm(String url, Map<String, String> headers) {
-        if (url.startsWith("https://www.ziyuantt.com/") && url.endsWith(".mp4")) {
-            int st = url.indexOf("&url=");
-            if (st > 1) {
-                String [] urls = url.substring(st + 5).split("\\|");
-                if (urls.length < 2) return false;
-                stopLoadWebView(false);
-                videoSegmentationURL.clear();
-                videoSegmentationURL.addAll(Arrays.asList(urls));
-                HashMap<String, String> hm = new HashMap<>();
-                if (headers != null && headers.keySet().size() > 0) {
-                    for (String k : headers.keySet()) {
-                        hm.put(k, " " + headers.get(k));
-                    }
-                }
-                loadFoundVideoUrls.add(urls[0]);
-                loadFoundVideoUrlsHeader.put(videoSegmentationURL.get(0), hm);
-                startPlayUrl(videoSegmentationURL.get(0), hm);
-                return true;
-            }
-        }
-        return false;
     }
 
     void playUrl(String url, HashMap<String, String> headers) {
@@ -847,89 +498,6 @@ public class PlayFragment extends BaseLazyFragment {
         startPlayUrl(videoURL, headers);
     }
 
-    private void initSubtitleView() {
-    	AbstractPlayer mediaPlayer = mVideoView.getMediaPlayer();
-        TrackInfo trackInfo = null;
-        if (mVideoView.getMediaPlayer() instanceof IjkmPlayer) {
-            trackInfo = ((IjkmPlayer) (mVideoView.getMediaPlayer())).getTrackInfo();
-            if (trackInfo != null && trackInfo.getSubtitle().size() > 0) {
-                mController.mSubtitleView.hasInternal = true;
-            }
-            ((IjkmPlayer) (mVideoView.getMediaPlayer())).setOnTimedTextListener(new IMediaPlayer.OnTimedTextListener() {
-                @Override
-                public void onTimedText(IMediaPlayer mp, IjkTimedText text) {
-                    if (mController.mSubtitleView.isInternal) {
-                        Subtitle subtitle = new Subtitle();
-                        subtitle.content = text.getText();
-                        mController.mSubtitleView.onSubtitleChanged(subtitle);
-                    }
-                }
-            });
-        }
-
-        if (mVideoView.getMediaPlayer() instanceof EXOmPlayer) {
-            trackInfo = ((EXOmPlayer) (mVideoView.getMediaPlayer())).getTrackInfo();
-            if (trackInfo != null && trackInfo.getSubtitle().size() > 0) {
-                mController.mSubtitleView.hasInternal = true;
-            }
-            ((EXOmPlayer) (mVideoView.getMediaPlayer())).setOnTimedTextListener(new Player.Listener() {
-                @Override
-                public void onCues(@NonNull List<Cue> cues) {
-                    if (cues.size() > 0) {
-                        CharSequence ss = cues.get(0).text;
-                        if (ss != null && mController.mSubtitleView.isInternal) {
-                            Subtitle subtitle = new Subtitle();
-                            subtitle.content = ss.toString();
-                            mController.mSubtitleView.onSubtitleChanged(subtitle);
-                        }
-                    }else{
-                        Subtitle subtitle = new Subtitle();
-                        subtitle.content = "";
-                        mController.mSubtitleView.onSubtitleChanged(subtitle);
-                    }
-                }
-            });
-        }
-
-        mController.mSubtitleView.bindToMediaPlayer(mVideoView.getMediaPlayer());
-        mController.mSubtitleView.setPlaybackGeneration(playSessionId);
-        mController.mSubtitleView.setPlaySubtitleCacheKey(subtitleCacheKey);
-        String subtitlePathCache = (String) CacheManager.getCache(MD5.string2MD5(subtitleCacheKey));
-        if (subtitlePathCache != null && !subtitlePathCache.isEmpty()) {
-            mController.mSubtitleView.setSubtitlePath(subtitlePathCache);
-        } else {
-            if (playSubtitle != null && playSubtitle.length() > 0) {
-                mController.mSubtitleView.setSubtitlePath(playSubtitle);
-            } else {
-                if (mController.mSubtitleView.hasInternal) {
-                    mController.mSubtitleView.isInternal = true;
-                    if (mediaPlayer instanceof IjkmPlayer) {
-                        if (trackInfo != null && trackInfo.getSubtitle()
-                            .size() > 0) {
-                            List < TrackInfoBean > subtitleTrackList = trackInfo.getSubtitle();
-                            int selectedIndex = trackInfo.getSubtitleSelected(true);
-                            boolean hasCh = false;
-                            for (TrackInfoBean subtitleTrackInfoBean: subtitleTrackList) {
-                                String lowerLang = subtitleTrackInfoBean.language.toLowerCase();
-                                if (lowerLang.contains("zh") || lowerLang.contains("ch")) {
-                                    hasCh = true;
-                                    if (selectedIndex != subtitleTrackInfoBean.trackId) {
-                                        ((IjkmPlayer)(mVideoView.getMediaPlayer()))
-                                            .setTrack(subtitleTrackInfoBean.trackId);
-                                        break;
-                                    }
-                                }
-                            }
-                            if (!hasCh)((IjkmPlayer)(mVideoView.getMediaPlayer()))
-                                .setTrack(subtitleTrackList.get(0)
-                                .trackId);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     private void initViewModel() {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
         sourceViewModel.playResult.observeForever(mObserverPlayResult);
@@ -952,37 +520,7 @@ public class PlayFragment extends BaseLazyFragment {
                     progressKey = info.optString("proKey", null);
                     boolean parse = info.optString("parse", "1").equals("1");
                     boolean jx = info.optString("jx", "0").equals("1");
-                    playSubtitle = info.optString("subt", /*"https://dash.akamaized.net/akamai/test/caption_test/ElephantsDream/ElephantsDream_en.vtt"*/"");
-                    if (playSubtitle.isEmpty() && info.has("subs")) {
-                        try {
-                            JSONObject obj = info.getJSONArray("subs").optJSONObject(0);
-                            String url = obj.optString("url", "");
-                            if (!TextUtils.isEmpty(url) && !FileUtils.hasExtension(url)) {
-                                String format = obj.optString("format", "");
-                                String name = obj.optString("name", "字幕");
-                                String ext = ".srt";
-                                switch (format) {
-                                    case "text/x-ssa":
-                                        ext = ".ass";
-                                        break;
-                                    case "text/vtt":
-                                        ext = ".vtt";
-                                        break;
-                                    case "application/x-subrip":
-                                        ext = ".srt";
-                                        break;
-                                    case "text/lrc":
-                                        ext = ".lrc";
-                                        break;
-                                }
-                                String filename = name + (name.toLowerCase().endsWith(ext) ? "" : ext);
-                                url += "#" + URLEncoder.encode(filename);
-                            }
-                            playSubtitle = url;
-                        } catch (Throwable th) {
-                            // Optional subtitle metadata is best-effort; keep the original URL fallback.
-                        }
-                    }
+                    playSubtitle = TrackAndSubtitleCoordinator.extractSubtitleUrl(info);
                     subtitleCacheKey = info.optString("subtKey", null);
                     String playUrl = info.optString("playUrl", "");
                     String msg = info.optString("msg", "");
@@ -992,39 +530,17 @@ public class PlayFragment extends BaseLazyFragment {
                     String flag = info.optString("flag");
                     String url = info.getString("url");
                     String danmaku = info.optString("danmaku");
-                    HashMap<String, String> headers = null;
-                    webUserAgent = null;
-                    webHeaderMap = null;
-                    if (info.has("header")) {
-                        try {
-                            JSONObject hds = new JSONObject(info.getString("header"));
-                            Iterator<String> keys = hds.keys();
-                            while (keys.hasNext()) {
-                                String key = keys.next();
-                                if (headers == null) {
-                                    headers = new HashMap<>();
-                                }
-                                headers.put(key, hds.getString(key));
-                                if (key.equalsIgnoreCase("user-agent")) {
-                                    webUserAgent = hds.getString(key).trim();
-                                } else if (key.equalsIgnoreCase("cookie")) {
-                                    for (String split : hds.getString(key).split(";"))
-                                        CookieManager.getInstance().setCookie(url, split.trim());
-                                }
-                            }
-                            webHeaderMap = headers;
-                        } catch (Throwable th) {
-
-                        }
-                    }
+                    MediaResolveCoordinator.ParsedHeaders parsed = MediaResolveCoordinator.parsePlayHeaders(info, url);
+                    HashMap<String, String> headers = parsed.headers;
+                    resolver().setWebHeaders(parsed.userAgent, headers);
                     if (parse || jx) {
                         boolean userJxList = (playUrl.isEmpty() && ApiConfig.get().getVipParseFlags().contains(flag)) || jx;
-                        initParse(flag, userJxList, playUrl, url);
+                        resolver().initParse(flag, userJxList, playUrl, url);
                     } else {
                         mController.showParse(false);
                         playUrl(resultSessionId, playUrl + url, headers);
                     }
-                    checkDanmu(danmaku);
+                    tracks().bindDanmuForEpisode(danmaku);
                 } catch (Throwable th) {
                     PlaybackTrace.error(resultSessionId, "SOURCE_PLAY_RESULT", th);
                     errorWithRetry("获取播放信息错误", true);
@@ -1035,21 +551,6 @@ public class PlayFragment extends BaseLazyFragment {
             }
         }        
     };
-
-    private void checkDanmu(String danmu) {
-        danmuText = danmu;
-        mDanmuView.release();
-        mDanmuView.setVisibility(TextUtils.isEmpty(danmuText) || !HawkUtils.getDanmuOpen() ? View.GONE : View.VISIBLE);
-        mController.setHasDanmu(!TextUtils.isEmpty(danmuText) && HawkUtils.getDanmuOpen());
-    }
-
-    private void prepareDanmuAfterFirstFrame() {
-        if (TextUtils.isEmpty(danmuText)
-                || !HawkUtils.getDanmuOpen()
-                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && mActivity.isInPictureInPictureMode())) return;
-        PlaybackTrace.event(playSessionId, "DANMU_PREPARE", "phase=after-first-frame");
-        setDanmuViewSettings(true);
-    }
 
     public void setData(Bundle bundle) {
         mVodInfo = (VodInfo) bundle.getSerializable("VodInfo");
@@ -1165,15 +666,22 @@ public class PlayFragment extends BaseLazyFragment {
 
     @Override
     public void onDestroyView() {
+        if (resolveCoordinator != null) {
+            resolveCoordinator.shutdown();
+            resolveCoordinator = null;
+        } else {
+            if (sourceViewModel != null) sourceViewModel.cancelPlay();
+            if (sessionCoordinator != null) sessionCoordinator.cancelM3u8Fetch(playSessionId);
+        }
         if (sessionCoordinator != null) {
             sessionCoordinator.shutdown();
             sessionCoordinator = null;
         }
-        super.onDestroyView();
-        if(executorService!=null){
-            executorService.shutdownNow();
-            executorService = null;
+        if (trackCoordinator != null) {
+            trackCoordinator.shutdown();
+            trackCoordinator = null;
         }
+        super.onDestroyView();
         //手动注销
         sourceViewModel.playResult.removeObserver(mObserverPlayResult);
         EventBus.getDefault().unregister(this);
@@ -1185,8 +693,6 @@ public class PlayFragment extends BaseLazyFragment {
             mVideoView.release();
             mVideoView = null;
         }
-        stopLoadWebView(true);
-        stopParse();
         RemoteServer.removeM3u8Session(playbackGeneration);
         if (FeatureFlags.isThunderEnabled()) {
             Thunder.stop(true); // 停止磁力下载
@@ -1279,17 +785,6 @@ public class PlayFragment extends BaseLazyFragment {
         }
     }
 
-    void autoRetryFromLoadFoundVideoUrls() {
-        String videoUrl = loadFoundVideoUrls.poll();
-        HashMap<String, String> header = loadFoundVideoUrlsHeader.get(videoUrl);
-        playUrl(videoUrl, header);
-    }
-
-    void initParseLoadFound() {
-        loadFoundCount.set(0);
-        loadFoundVideoUrls = new LinkedList<String>();
-        loadFoundVideoUrlsHeader = new HashMap<String, HashMap<String, String>>();
-    }
     public void setPlayTitle(boolean show)
     {
         if(show){
@@ -1328,7 +823,7 @@ public class PlayFragment extends BaseLazyFragment {
         RemoteServer.vodName = mVodInfo.name;
         RemoteServer.artist = vs.name;
 
-        initParseLoadFound();
+        resolver().resetSniffedCandidates();
         if (mVideoView != null) {
             PlaybackTrace.event(playSessionId, "RELEASE", "reason=replay");
             mVideoView.release();
@@ -1381,951 +876,12 @@ public class PlayFragment extends BaseLazyFragment {
     private String playSubtitle;
     private String subtitleCacheKey;
     private String progressKey;
-    private String parseFlag;
-    private String webUrl;
-    private volatile String parserRequestId;
-    private String webUserAgent;
-    private Map<String, String> webHeaderMap;
-
-    private void initParse(String flag, boolean useParse, String playUrl, final String url) {
-        parseFlag = flag;
-        webUrl = url;
-        ParseBean parseBean = null;
-        mController.showParse(useParse);
-        if (useParse) {
-            parseBean = ApiConfig.get().getDefaultParse();
-        } else {
-            if (playUrl.startsWith("json:")) {
-                parseBean = new ParseBean();
-                parseBean.setType(1);
-                parseBean.setUrl(playUrl.substring(5));
-            } else if (playUrl.startsWith("parse:")) {
-                String parseRedirect = playUrl.substring(6);
-                for (ParseBean pb : ApiConfig.get().getParseBeanList()) {
-                    if (pb.getName().equals(parseRedirect)) {
-                        parseBean = pb;
-                        break;
-                    }
-                }
-            }
-            if (parseBean == null) {
-                parseBean = new ParseBean();
-                parseBean.setType(0);
-                parseBean.setUrl(playUrl);
-            }
-        }
-        doParse(parseBean);
-    }
-
-    JSONObject jsonParse(String input, String json) throws JSONException {
-        JSONObject jsonPlayData = new JSONObject(json);
-        //小窗版解析方法改到这了  之前那个位置data解析无效
-        String url;
-        if (jsonPlayData.has("data")) {
-            url = jsonPlayData.getJSONObject("data").getString("url");
-        } else {
-            url = jsonPlayData.getString("url");
-        }
-        if (url.startsWith("//")) {
-            url = "http:" + url;
-        }
-        if (!url.startsWith("http")) {
-            return null;
-        }
-        JSONObject headers = new JSONObject();
-        String ua = jsonPlayData.optString("user-agent", "");
-        if (ua.trim().length() > 0) {
-            headers.put("User-Agent", " " + ua);
-        }
-        String referer = jsonPlayData.optString("referer", "");
-        if (referer.trim().length() > 0) {
-            headers.put("Referer", " " + referer);
-        }
-        JSONObject taskResult = new JSONObject();
-        taskResult.put("header", headers);
-        taskResult.put("url", url);
-        return taskResult;
-    }
-
     void stopParse() {
-        sourceViewModel.cancelPlay();
-        mHandler.removeMessages(100);
-        stopLoadWebView(false);
-        OkGo.getInstance().cancelTag("json_jx:" + playSessionId);
-        coordinator().cancelM3u8Fetch(playSessionId);
-        SuperParse.stopJsonJx(parserRequestId);
-        parserRequestId = null;
-        if (parseThreadPool != null) {
-            try {
-                parseThreadPool.shutdownNow();
-                parseThreadPool = null;
-            } catch (Throwable th) {
-                th.printStackTrace();
-            }
-        }
-    }
-
-    ExecutorService parseThreadPool;
-
-    private void doParse(ParseBean pb) {
-        stopParse();
-        final String parseSessionId = playSessionId;
-        final String parseSourceUrl = webUrl;
-        initParseLoadFound();
-        if (pb.getType() == 4) {
-            parseMix(pb,true);
-        }else if (pb.getType() == 0) {
-            setTip("正在嗅探播放地址", true, false);
-            mHandler.removeMessages(100);
-            mHandler.sendEmptyMessageDelayed(100, 20 * 1000);
-            if(pb.getExt()!=null){
-                // 解析ext
-                try {
-                    HashMap<String, String> reqHeaders = new HashMap<>();
-                    JSONObject jsonObject = new JSONObject(pb.getExt());
-                    if (jsonObject.has("header")) {
-                        JSONObject headerJson = jsonObject.optJSONObject("header");
-                        Iterator<String> keys = headerJson.keys();
-                        while (keys.hasNext()) {
-                            String key = keys.next();
-                            if (key.equalsIgnoreCase("user-agent")) {
-                                webUserAgent = headerJson.getString(key).trim();
-                            } else {
-                                reqHeaders.put(key, headerJson.optString(key, ""));
-                            }
-                        }
-                        if (reqHeaders.size() > 0) webHeaderMap = reqHeaders;
-                    }
-                } catch (Throwable e) {
-                    e.printStackTrace();
-                }
-            }
-            loadWebView(pb.getUrl() + webUrl);
-
-        } else if (pb.getType() == 1) { // json 解析
-            setTip("正在解析播放地址", true, false);
-            // 解析ext
-            HttpHeaders reqHeaders = new HttpHeaders();
-            try {
-                JSONObject jsonObject = new JSONObject(pb.getExt());
-                if (jsonObject.has("header")) {
-                    JSONObject headerJson = jsonObject.optJSONObject("header");
-                    Iterator<String> keys = headerJson.keys();
-                    while (keys.hasNext()) {
-                        String key = keys.next();
-                        reqHeaders.put(key, headerJson.optString(key, ""));
-                    }
-                }
-            } catch (Throwable e) {
-                e.printStackTrace();
-            }
-            OkGo.<String>get(pb.getUrl() + encodeUrl(webUrl))
-                    .tag("json_jx:" + parseSessionId)
-                    .headers(reqHeaders)
-                    .execute(new AbsCallback<String>() {
-                        @Override
-                        public String convertResponse(okhttp3.Response response) throws Throwable {
-                            if (response.body() != null) {
-                                return response.body().string();
-                            } else {
-                                throw new IllegalStateException("网络请求错误");
-                            }
-                        }
-
-                        @Override
-                        public void onSuccess(Response<String> response) {
-                            if (!isPlaybackActive(parseSessionId)) return;
-                            String json = response.body();
-                            try {
-                                JSONObject rs = jsonParse(parseSourceUrl, json);
-                                HashMap<String, String> headers = null;
-                                if (rs.has("header")) {
-                                    try {
-                                        JSONObject hds = rs.getJSONObject("header");
-                                        Iterator<String> keys = hds.keys();
-                                        while (keys.hasNext()) {
-                                            String key = keys.next();
-                                            if (headers == null) {
-                                                headers = new HashMap<>();
-                                            }
-                                            headers.put(key, hds.getString(key));
-                                        }
-                                    } catch (Throwable th) {
-
-                                    }
-                                }
-                                playUrl(parseSessionId, rs.getString("url"), headers);
-                            } catch (Throwable e) {
-                                e.printStackTrace();
-                                errorWithRetry("解析错误", false);
-//                                setTip("解析错误", false, true);
-                            }
-                        }
-
-                        @Override
-                        public void onError(Response<String> response) {
-                            super.onError(response);
-                            if (isPlaybackActive(parseSessionId)) errorWithRetry("解析错误", false);
-//                            setTip("解析错误", false, true);
-                        }
-                    });
-        } else if (pb.getType() == 2) { // json 扩展
-            setTip("正在解析播放地址", true, false);
-            parseThreadPool = AppExecutors.newParsePool("play-fragment-json-ext");
-            LinkedHashMap<String, String> jxs = new LinkedHashMap<>();
-            for (ParseBean p : ApiConfig.get().getParseBeanList()) {
-                if (p.getType() == 1) {
-                    jxs.put(p.getName(), p.mixUrl());
-                }
-            }
-            parseThreadPool.execute(new Runnable() {
-                @Override
-                public void run() {
-                    if (!isPlaybackActive(parseSessionId)) return;
-                    JSONObject rs = ApiConfig.get().jsonExt(pb.getUrl(), jxs, parseSourceUrl);
-                    if (!isPlaybackActive(parseSessionId)) return;
-                    if (rs == null || !rs.has("url") || rs.optString("url").isEmpty()) {
-//                        errorWithRetry("解析错误", false);
-                        setTip("解析错误", false, true);
-                    } else {
-                        HashMap<String, String> headers = null;
-                        if (rs.has("header")) {
-                            try {
-                                JSONObject hds = rs.getJSONObject("header");
-                                Iterator<String> keys = hds.keys();
-                                while (keys.hasNext()) {
-                                    String key = keys.next();
-                                    if (headers == null) {
-                                        headers = new HashMap<>();
-                                    }
-                                    headers.put(key, hds.getString(key));
-                                }
-                            } catch (Throwable error) {
-                                PlaybackTrace.error(parseSessionId, "PARSER_HEADERS", error);
-                            }
-                        }
-                        if (rs.has("jxFrom")) {
-                            if (!isAdded()) return;
-                            requireActivity().runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (isPlaybackActive(parseSessionId)) {
-                                        Toast.makeText(mContext, "解析来自:" + rs.optString("jxFrom"), Toast.LENGTH_SHORT).show();
-                                    }
-                                }
-                            });
-                        }
-                        boolean parseWV = rs.optInt("parse", 0) == 1;
-                        if (parseWV) {
-                            String wvUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
-                            loadUrl(parseSessionId, wvUrl);
-                        } else {
-                            playUrl(parseSessionId, rs.optString("url", ""), headers);
-                        }
-                    }
-                }
-            });
-        } else if (pb.getType() == 3) { // json 聚合
-             parseMix(pb,false);
-        }
-    }
-    private void parseMix(ParseBean pb,boolean isSuper){
-        final String parseSessionId = playSessionId;
-        final String sourceUrl = webUrl;
-        final String sourceFlag = parseFlag;
-        setTip("正在解析播放地址", true, false);
-        final ExecutorService executor = AppExecutors.newParsePool("play-fragment-mix");
-        parseThreadPool = executor;
-        LinkedHashMap<String, HashMap<String, String>> jxs = new LinkedHashMap<>();
-        LinkedHashMap<String, String> json_jxs = new LinkedHashMap<>();
-        String extendName = "";
-        for (ParseBean p : ApiConfig.get().getParseBeanList()) {
-            HashMap<String, String> data = new HashMap<String, String>();
-            data.put("url", p.getUrl());
-            if (p.getUrl().equals(pb.getUrl())) {
-                extendName = p.getName();
-            }
-            data.put("type", p.getType() + "");
-            data.put("ext", p.getExt());
-            jxs.put(p.getName(), data);
-
-            if (p.getType() == 1) {
-                json_jxs.put(p.getName(), p.mixUrl());
-            }
-        }
-        String finalExtendName = extendName;
-        executor.execute(new Runnable() {
-            @Override
-            public void run() {
-                if (!isPlaybackActive(parseSessionId)) return;
-                if(isSuper){
-                    //并发执行 嗅探和json
-                    JSONObject rs = SuperParse.parse(jxs, sourceFlag+"123", sourceUrl);
-                    final String superRequestId = rs.optString(SuperParse.REQUEST_ID_KEY, null);
-                    if (!isPlaybackActive(parseSessionId)) {
-                        SuperParse.stopJsonJx(superRequestId);
-                        return;
-                    }
-                    parserRequestId = superRequestId;
-                    if (!rs.has("url") || rs.optString("url").isEmpty()) {
-                        setTip("解析错误", false, true);
-                    } else {
-                        if (rs.has("parse") && rs.optInt("parse", 0) == 1) {
-                            if (rs.has("ua")) {
-                                webUserAgent = rs.optString("ua").trim();
-                            }
-                            setTip("超级解析中", true, false);
-
-                            if(!isAdded())return;
-                            requireActivity().runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (!isPlaybackActive(parseSessionId)) return;
-                                    String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
-                                    stopLoadWebView(parseSessionId, false);
-                                    mHandler.removeMessages(100);
-                                    mHandler.sendEmptyMessageDelayed(100, 20 * 1000);
-                                    loadWebView(parseSessionId, mixParseUrl);
-                                }
-                            });
-                            executor.execute(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (!isPlaybackActive(parseSessionId)) return;
-                                    JSONObject res = SuperParse.doJsonJx(superRequestId, sourceUrl);
-                                    rsJsonJX(parseSessionId, res, true);
-                                }
-                            });
-                        } else {
-                            rsJsonJX(parseSessionId, rs,false);
-                        }
-                    }
-                }else {
-                    JSONObject rs = ApiConfig.get().jsonExtMix(sourceFlag + "111", pb.getUrl(), finalExtendName, jxs, sourceUrl);
-                    if (!isPlaybackActive(parseSessionId)) return;
-                    if (rs == null || !rs.has("url") || rs.optString("url").isEmpty()) {
-//                        errorWithRetry("解析错误", false);
-                        setTip("解析错误", false, true);
-                    } else {
-                        if (rs.has("parse") && rs.optInt("parse", 0) == 1) {
-                            if (rs.has("ua")) {
-                                webUserAgent = rs.optString("ua").trim();
-                            }
-                            if(!isAdded())return;
-                            requireActivity().runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (!isPlaybackActive(parseSessionId)) return;
-                                    String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
-                                    stopParse();
-                                    setTip("正在嗅探播放地址", true, false);
-                                    mHandler.removeMessages(100);
-                                    mHandler.sendEmptyMessageDelayed(100, 20 * 1000);
-                                    loadWebView(parseSessionId, mixParseUrl);
-                                }
-                            });
-                        } else {
-                            rsJsonJX(parseSessionId, rs,false);
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    private void rsJsonJX(String expectedSessionId, JSONObject rs,boolean isSuper){
-        if (!isPlaybackActive(expectedSessionId) || rs == null) return;
-        if(isSuper){
-            if(!rs.has("url"))return;
-            stopLoadWebView(expectedSessionId, false);
-        }
-        HashMap<String, String> headers = null;
-        if (rs.has("header")) {
-            try {
-                JSONObject hds = rs.getJSONObject("header");
-                Iterator<String> keys = hds.keys();
-                while (keys.hasNext()) {
-                    String key = keys.next();
-                    if (headers == null) {
-                        headers = new HashMap<>();
-                    }
-                    headers.put(key, hds.getString(key));
-                }
-            } catch (Throwable error) {
-                PlaybackTrace.error(expectedSessionId, "PARSER_HEADERS", error);
-            }
-        }
-        if (rs.has("jxFrom")) {
-            if(!isAdded())return;
-            requireActivity().runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    if (isPlaybackActive(expectedSessionId)) {
-                        Toast.makeText(mContext, "解析来自:" + rs.optString("jxFrom"), Toast.LENGTH_SHORT).show();
-                    }
-                }
-            });
-        }
-        playUrl(expectedSessionId, rs.optString("url", ""), headers);
-    }
-
-
-    private String encodeUrl(String url) {
-        try {
-            return URLEncoder.encode(url, "UTF-8");
-        } catch (Exception e) {
-            return url;
-        }
-    }
-
-    // webview
-    private XWalkView mXwalkWebView;
-    private XWalkWebClient mX5WebClient;
-    private WebView mSysWebView;
-    private SysWebClient mSysWebClient;
-    private final Map<String, Boolean> loadedUrls = new HashMap<>();
-    private LinkedList<String> loadFoundVideoUrls = new LinkedList<>();
-    private HashMap<String, HashMap<String, String>> loadFoundVideoUrlsHeader = new HashMap<>();
-    private final AtomicInteger loadFoundCount = new AtomicInteger(0);
-
-    void loadWebView(String url) {
-        loadWebView(playSessionId, url);
-    }
-
-    void loadWebView(String expectedSessionId, String url) {
-        if (!isPlaybackActive(expectedSessionId)) return;
-        if (mSysWebView == null && mXwalkWebView == null) {
-            boolean useSystemWebView = Hawk.get(HawkConfig.PARSE_WEBVIEW, true);
-            if (!useSystemWebView) {
-                XWalkUtils.tryUseXWalk(mContext, new XWalkUtils.XWalkState() {
-                    @Override
-                    public void success() {
-                        if (!isPlaybackActive(expectedSessionId)) return;
-                        initWebView(false);
-                        loadUrl(expectedSessionId, url);
-                    }
-
-                    @Override
-                    public void fail() {
-                        if (!isPlaybackActive(expectedSessionId)) return;
-                        Toast.makeText(mContext, "XWalkView不兼容，已替换为系统自带WebView", Toast.LENGTH_SHORT).show();
-                        initWebView(true);
-                        loadUrl(expectedSessionId, url);
-                    }
-
-                    @Override
-                    public void ignore() {
-                        if (!isPlaybackActive(expectedSessionId)) return;
-                        Toast.makeText(mContext, "XWalkView运行组件未下载，已替换为系统自带WebView", Toast.LENGTH_SHORT).show();
-                        initWebView(true);
-                        loadUrl(expectedSessionId, url);
-                    }
-                });
-            } else {
-                initWebView(true);
-                loadUrl(expectedSessionId, url);
-            }
+        if (resolveCoordinator != null) {
+            resolveCoordinator.stopParse();
         } else {
-            loadUrl(expectedSessionId, url);
-        }
-    }
-
-    void initWebView(boolean useSystemWebView) {
-        if (useSystemWebView) {
-            mSysWebView = new MyWebView(mContext);
-            configWebViewSys(mSysWebView);
-        } else {
-            mXwalkWebView = new MyXWalkView(mContext);
-            configWebViewX5(mXwalkWebView);
-        }
-    }
-
-    void loadUrl(String url) {
-        loadUrl(playSessionId, url);
-    }
-
-    void loadUrl(String expectedSessionId, String url) {
-        if (!isAdded()) return;
-        requireActivity().runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                if (!isPlaybackActive(expectedSessionId)) return;
-                if (mXwalkWebView != null) {
-                    mXwalkWebView.stopLoading();
-                    if (webUserAgent != null) {
-                        mXwalkWebView.getSettings().setUserAgentString(webUserAgent);
-                    }
-                    mX5WebClient = new XWalkWebClient(mXwalkWebView, expectedSessionId);
-                    mXwalkWebView.setResourceClient(mX5WebClient);
-                    //mXwalkWebView.clearCache(true);
-                    if (webHeaderMap != null) {
-                        mXwalkWebView.loadUrl(url, webHeaderMap);
-                    } else {
-                        mXwalkWebView.loadUrl(url);
-                    }
-                }
-                if (mSysWebView != null) {
-                    mSysWebView.stopLoading();
-                    if (webUserAgent != null) {
-                        mSysWebView.getSettings().setUserAgentString(webUserAgent);
-                    }
-                    mSysWebClient = new SysWebClient(expectedSessionId);
-                    mSysWebView.setWebViewClient(mSysWebClient);
-                    //mSysWebView.clearCache(true);
-                    if (webHeaderMap != null) {
-                        mSysWebView.loadUrl(url, webHeaderMap);
-                    } else {
-                        mSysWebView.loadUrl(url);
-                    }
-                }
-            }
-        });
-    }
-
-    void stopLoadWebView(boolean destroy) {
-        stopLoadWebView(playSessionId, destroy);
-    }
-
-    void stopLoadWebView(String expectedSessionId, boolean destroy) {
-        if (mActivity == null || !isAdded()) return;
-        requireActivity().runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                if (!TextUtils.equals(expectedSessionId, playSessionId)) return;
-                if (mXwalkWebView != null) {
-                    mXwalkWebView.stopLoading();
-                    mXwalkWebView.loadUrl("about:blank");
-                    if (destroy) {
-//                        mXwalkWebView.clearCache(true);
-                        mXwalkWebView.removeAllViews();
-                        mXwalkWebView.onDestroy();
-                        mXwalkWebView = null;
-                    }
-                }
-                if (mSysWebView != null) {
-                    mSysWebView.stopLoading();
-                    mSysWebView.loadUrl("about:blank");
-                    if (destroy) {
-//                        mSysWebView.clearCache(true);
-                        mSysWebView.removeAllViews();
-                        mSysWebView.destroy();
-                        mSysWebView = null;
-                    }
-                }
-            }
-        });
-    }
-
-    boolean checkVideoFormat(String url) {
-        try {
-            if (url.contains("url=http") || url.contains(".html")) {
-                return false;
-            }
-            if (sourceBean.getType() == 3) {
-                Spider sp = ApiConfig.get().getCSP(sourceBean);
-                if (sp != null && sp.manualVideoCheck()) {
-                    return sp.isVideoFormat(url);
-                }
-            }
-            return VideoParseRuler.checkIsVideoForParse(webUrl, url);
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    class MyWebView extends WebView {
-        public MyWebView(@NonNull Context context) {
-            super(context);
-        }
-
-        @Override
-        public void setOverScrollMode(int mode) {
-            super.setOverScrollMode(mode);
-            if (mContext instanceof Activity)
-                AutoSize.autoConvertDensityOfCustomAdapt((Activity) mContext, PlayFragment.this);
-        }
-
-        @Override
-        public boolean dispatchKeyEvent(KeyEvent event) {
-            return false;
-        }
-    }
-
-    class MyXWalkView extends XWalkView {
-        public MyXWalkView(Context context) {
-            super(context);
-        }
-
-        @Override
-        public void setOverScrollMode(int mode) {
-            super.setOverScrollMode(mode);
-            if (mContext instanceof Activity)
-                AutoSize.autoConvertDensityOfCustomAdapt((Activity) mContext, PlayFragment.this);
-        }
-
-        @Override
-        public boolean dispatchKeyEvent(KeyEvent event) {
-            return false;
-        }
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private void configWebViewSys(WebView webView) {
-        if (webView == null) {
-            return;
-        }
-        ViewGroup.LayoutParams layoutParams = Hawk.get(HawkConfig.DEBUG_OPEN, false)
-                ? new ViewGroup.LayoutParams(800, 400) :
-                new ViewGroup.LayoutParams(1, 1);
-        webView.setFocusable(false);
-        webView.setFocusableInTouchMode(false);
-        webView.clearFocus();
-        webView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
-        if (!isAdded()) return;
-        requireActivity().addContentView(webView, layoutParams);
-        /* 添加webView配置 */
-        final WebSettings settings = webView.getSettings();
-        settings.setNeedInitialFocus(false);
-        settings.setAllowContentAccess(true);
-        settings.setAllowFileAccess(true);
-        settings.setAllowUniversalAccessFromFileURLs(true);
-        settings.setAllowFileAccessFromFileURLs(true);
-        settings.setDatabaseEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setJavaScriptEnabled(true);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            settings.setMediaPlaybackRequiresUserGesture(false);
-        }
-        settings.setBlockNetworkImage(!Hawk.get(HawkConfig.DEBUG_OPEN, false));
-        settings.setUseWideViewPort(true);
-        settings.setDomStorageEnabled(true);
-        settings.setJavaScriptCanOpenWindowsAutomatically(true);
-        settings.setSupportMultipleWindows(false);
-        settings.setLoadWithOverviewMode(true);
-        settings.setBuiltInZoomControls(true);
-        settings.setSupportZoom(false);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        }
-//        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        /* 添加webView配置 */
-        //设置编码
-        settings.setDefaultTextEncodingName("utf-8");
-        settings.setUserAgentString(webView.getSettings().getUserAgentString());
-//         settings.setUserAgentString(ANDROID_UA);
-
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
-                return false;
-            }
-
-            @Override
-            public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
-                return true;
-            }
-
-            @Override
-            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
-                return true;
-            }
-
-            @Override
-            public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, JsPromptResult result) {
-                return true;
-            }
-        });
-        mSysWebClient = new SysWebClient(playSessionId);
-        webView.setWebViewClient(mSysWebClient);
-        webView.setBackgroundColor(Color.BLACK);
-    }
-
-    private class SysWebClient extends WebViewClient {
-        private final String sessionId;
-
-        SysWebClient(String sessionId) {
-            this.sessionId = sessionId;
-        }
-
-        @Override
-        public void onReceivedSslError(WebView webView, SslErrorHandler sslErrorHandler, SslError sslError) {
-            sslErrorHandler.proceed();
-        }
-
-        @Override
-        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            return false;
-        }
-
-        @Override
-        public boolean shouldOverrideUrlLoading(WebView view, String url) {
-            return false;
-        }
-
-        @Override
-        public void onPageStarted(WebView view, String url, Bitmap favicon) {
-            super.onPageStarted(view, url, favicon);
-        }
-
-        @Override
-        public void onPageFinished(WebView view, String url) {
-            if (!isPlaybackActive(sessionId) || view != mSysWebView) return;
-            super.onPageFinished(view, url);
-            LOG.i("echo-onPageFinished url:" + url);
-            if(!url.equals("about:blank")){
-                mController.evaluateScript(sourceBean,url,view,null);
-            }
-            mHandler.sendEmptyMessage(200);
-        }
-
-        WebResourceResponse checkIsVideo(String url, HashMap<String, String> headers) {
-            if (!isPlaybackActive(sessionId)) return null;
-            if (url.endsWith("/favicon.ico")) {
-                if (url.startsWith("http://127.0.0.1")) {
-                    return new WebResourceResponse("image/x-icon", "UTF-8", null);
-                }
-                return null;
-            }
-
-            boolean isFilter = VideoParseRuler.isFilter(webUrl, url);
-            if (isFilter) {
-                LOG.i("shouldInterceptLoadRequest filter:" + url);
-                return null;
-            }
-
-            boolean ad;
-            if (!loadedUrls.containsKey(url)) {
-                ad = AdBlocker.isAd(url);
-                loadedUrls.put(url, ad);
-            } else {
-                ad = loadedUrls.get(url);
-            }
-
-            if (!ad) {
-                if (yxdm(url, headers)) return null;
-                if (checkVideoFormat(url)) {
-                    loadFoundVideoUrls.add(url);
-                    loadFoundVideoUrlsHeader.put(url, headers);
-                    LOG.i("loadFoundVideoUrl:" + url);
-                    if (loadFoundCount.incrementAndGet() == 1) {
-                        url = loadFoundVideoUrls.poll();
-                        mHandler.removeMessages(100);
-                        String cookie = CookieManager.getInstance().getCookie(url);
-                        if (!TextUtils.isEmpty(cookie))
-                            headers.put("Cookie", " " + cookie);//携带cookie
-                        playUrl(sessionId, url, headers);
-                        stopLoadWebView(sessionId, false);
-                        SuperParse.stopJsonJx(parserRequestId);
-                    }
-                }
-            }
-            return ad || loadFoundCount.get() > 0 ?
-                    AdBlocker.createEmptyResource() :
-                    null;
-        }
-
-        @Nullable
-        @Override
-        public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
-//            WebResourceResponse response = checkIsVideo(url, new HashMap<>());
-            return null;
-        }
-
-        @Nullable
-        @Override
-        @TargetApi(Build.VERSION_CODES.LOLLIPOP)
-        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-            String url = request.getUrl().toString();
-            LOG.i("shouldInterceptRequest url:" + url);
-            HashMap<String, String> webHeaders = new HashMap<>();
-            Map<String, String> hds = request.getRequestHeaders();
-            if (hds != null && hds.keySet().size() > 0) {
-                for (String k : hds.keySet()) {
-                    if (k.equalsIgnoreCase("user-agent")
-                            || k.equalsIgnoreCase("referer")
-                            || k.equalsIgnoreCase("origin")) {
-                        webHeaders.put(k," " + hds.get(k));
-                    }
-                }
-            }
-            return checkIsVideo(url, webHeaders);
-        }
-
-        @Override
-        public void onLoadResource(WebView webView, String url) {
-            super.onLoadResource(webView, url);
-        }
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private void configWebViewX5(XWalkView webView) {
-        if (webView == null) {
-            return;
-        }
-        ViewGroup.LayoutParams layoutParams = Hawk.get(HawkConfig.DEBUG_OPEN, false)
-                ? new ViewGroup.LayoutParams(800, 400) :
-                new ViewGroup.LayoutParams(1, 1);
-        webView.setFocusable(false);
-        webView.setFocusableInTouchMode(false);
-        webView.clearFocus();
-        webView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
-        if (!isAdded()) return;
-        requireActivity().addContentView(webView, layoutParams);
-        /* 添加webView配置 */
-        final XWalkSettings settings = webView.getSettings();
-        settings.setAllowContentAccess(true);
-        settings.setAllowFileAccess(true);
-        settings.setAllowUniversalAccessFromFileURLs(true);
-        settings.setAllowFileAccessFromFileURLs(true);
-        settings.setDatabaseEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setJavaScriptEnabled(true);
-
-        settings.setBlockNetworkImage(!Hawk.get(HawkConfig.DEBUG_OPEN, false));
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            settings.setMediaPlaybackRequiresUserGesture(false);
-        }
-        settings.setUseWideViewPort(true);
-        settings.setDomStorageEnabled(true);
-        settings.setJavaScriptCanOpenWindowsAutomatically(true);
-        settings.setSupportMultipleWindows(false);
-        settings.setLoadWithOverviewMode(true);
-        settings.setBuiltInZoomControls(true);
-        settings.setSupportZoom(false);
-//        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        // settings.setUserAgentString(ANDROID_UA);
-
-        webView.setBackgroundColor(Color.BLACK);
-        webView.setUIClient(new XWalkUIClient(webView) {
-            @Override
-            public boolean onConsoleMessage(XWalkView view, String message, int lineNumber, String sourceId, ConsoleMessageType messageType) {
-                return false;
-            }
-
-            @Override
-            public boolean onJsAlert(XWalkView view, String url, String message, XWalkJavascriptResult result) {
-                return true;
-            }
-
-            @Override
-            public boolean onJsConfirm(XWalkView view, String url, String message, XWalkJavascriptResult result) {
-                return true;
-            }
-
-            @Override
-            public boolean onJsPrompt(XWalkView view, String url, String message, String defaultValue, XWalkJavascriptResult result) {
-                return true;
-            }
-        });
-        mX5WebClient = new XWalkWebClient(webView, playSessionId);
-        webView.setResourceClient(mX5WebClient);
-    }
-
-    private class XWalkWebClient extends XWalkResourceClient {
-        private final String sessionId;
-
-        public XWalkWebClient(XWalkView view, String sessionId) {
-            super(view);
-            this.sessionId = sessionId;
-        }
-
-        @Override
-        public void onDocumentLoadedInFrame(XWalkView view, long frameId) {
-            super.onDocumentLoadedInFrame(view, frameId);
-        }
-
-        @Override
-        public void onLoadStarted(XWalkView view, String url) {
-            super.onLoadStarted(view, url);
-        }
-
-        @Override
-        public void onLoadFinished(XWalkView view, String url) {
-            if (!isPlaybackActive(sessionId) || view != mXwalkWebView) return;
-            super.onLoadFinished(view, url);
-            LOG.i("echo-onLoadFinished url:" + url);
-            if(!url.equals("about:blank")){
-                mController.evaluateScript(sourceBean,url,null,view);
-            }
-        }
-
-        @Override
-        public void onProgressChanged(XWalkView view, int progressInPercent) {
-            super.onProgressChanged(view, progressInPercent);
-        }
-
-        @Override
-        public XWalkWebResourceResponse shouldInterceptLoadRequest(XWalkView view, XWalkWebResourceRequest request) {
-            if (!isPlaybackActive(sessionId) || view != mXwalkWebView) return null;
-            String url = request.getUrl().toString();
-            LOG.i("shouldInterceptLoadRequest url:" + url);
-            // suppress favicon requests as we don't display them anywhere
-            if (url.endsWith("/favicon.ico")) {
-                if (url.startsWith("http://127.0.0.1")) {
-                    return createXWalkWebResourceResponse("image/x-icon", "UTF-8", null);
-                }
-                return null;
-            }
-
-            boolean isFilter = VideoParseRuler.isFilter(webUrl, url);
-            if (isFilter) {
-                LOG.i("shouldInterceptLoadRequest filter:" + url);
-                return null;
-            }
-
-            boolean ad;
-            if (!loadedUrls.containsKey(url)) {
-                ad = AdBlocker.isAd(url);
-                loadedUrls.put(url, ad);
-            } else {
-                ad = loadedUrls.get(url);
-            }
-            if (!ad) {
-
-                if (checkVideoFormat(url)) {
-                    HashMap<String, String> webHeaders = new HashMap<>();
-                    Map<String, String> hds = request.getRequestHeaders();
-                    if (hds != null && hds.keySet().size() > 0) {
-                        for (String k : hds.keySet()) {
-                            if (k.equalsIgnoreCase("user-agent")
-                                    || k.equalsIgnoreCase("referer")
-                                    || k.equalsIgnoreCase("origin")) {
-                                webHeaders.put(k, " " + hds.get(k));
-                            }
-                        }
-                    }
-                    loadFoundVideoUrls.add(url);
-                    loadFoundVideoUrlsHeader.put(url, webHeaders);
-                    LOG.i("loadFoundVideoUrl:" + url);
-                    if (loadFoundCount.incrementAndGet() == 1) {
-                        mHandler.removeMessages(100);
-                        url = loadFoundVideoUrls.poll();
-                        String cookie = CookieManager.getInstance().getCookie(url);
-                        if (!TextUtils.isEmpty(cookie))
-                            webHeaders.put("Cookie", " " + cookie);//携带cookie
-                        playUrl(sessionId, url, webHeaders);
-                        stopLoadWebView(sessionId, false);
-                        SuperParse.stopJsonJx(parserRequestId);
-                    }
-                }
-            }
-            return ad || loadFoundCount.get() > 0 ?
-                    createXWalkWebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream("".getBytes())) :
-                    null;
-        }
-
-        @Override
-        public boolean shouldOverrideUrlLoading(XWalkView view, String s) {
-            return false;
-        }
-
-        @Override
-        public void onReceivedSslError(XWalkView view, ValueCallback<Boolean> callback, SslError error) {
-            callback.onReceiveValue(true);
+            if (sourceViewModel != null) sourceViewModel.cancelPlay();
+            if (sessionCoordinator != null) sessionCoordinator.cancelM3u8Fetch(playSessionId);
         }
     }
 }

@@ -7,6 +7,9 @@ import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -16,7 +19,6 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.animation.BounceInterpolator; //添加放大效果
 import android.view.inputmethod.InputMethodManager;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
@@ -44,6 +46,7 @@ import com.github.tvbox.osc.event.ServerEvent;
 import com.github.tvbox.osc.core.playback.M3u8AdRuleSet;
 import com.github.tvbox.osc.core.player.BackgroundTaskGate;
 import com.github.tvbox.osc.core.search.TitleNormalizer;
+import com.github.tvbox.osc.core.source.EarlyReturnSearchCoordinator;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.adapter.PinyinAdapter;
 import com.github.tvbox.osc.ui.adapter.SearchAdapter;
@@ -85,6 +88,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -719,6 +723,10 @@ public class SearchActivity extends BaseActivity {
     }
 
     private AtomicInteger allRunCount = new AtomicInteger(0);
+    private final Handler earlyReturnHandler = new Handler(Looper.getMainLooper());
+    private EarlyReturnSearchCoordinator earlyReturnCoordinator;
+    private Runnable earlyFlushRunnable;
+    private final List<Movie.Video> pendingSearchBatch = new ArrayList<>();
 
     private void searchResult() {
         if (!searchGate.begin()) {
@@ -762,6 +770,8 @@ public class SearchActivity extends BaseActivity {
         }
         List<String> siteKey = SourceHealthManager.selectHealthyOrFallback(candidateKeys, title);
         allRunCount.set(siteKey.size());
+        pendingSearchBatch.clear();
+        earlyReturnCoordinator = new EarlyReturnSearchCoordinator(siteKey.size());
         if (siteKey.size() <= 0) {
             Toast.makeText(mContext, getString(R.string.search_site), Toast.LENGTH_SHORT).show();
             //showEmpty();
@@ -777,31 +787,87 @@ public class SearchActivity extends BaseActivity {
         }
     }
 
+    private void clearEarlyFlushTimer() {
+        if (earlyFlushRunnable != null) {
+            earlyReturnHandler.removeCallbacks(earlyFlushRunnable);
+            earlyFlushRunnable = null;
+        }
+    }
+
+    private void revealAndSetResults(List<Movie.Video> items) {
+        showSuccess();
+        searchAdapter.setNewData(items);
+        tv_history.setVisibility(View.GONE);
+        searchTips.setVisibility(View.GONE);
+        llWord.setVisibility(View.GONE);
+        mGridView.setVisibility(View.VISIBLE);
+    }
+
+    private void flushPendingSearchBatch() {
+        if (pendingSearchBatch.isEmpty()) return;
+        List<Movie.Video> batch = new ArrayList<>(pendingSearchBatch);
+        pendingSearchBatch.clear();
+        Collections.sort(batch, new Comparator<Movie.Video>() {
+            @Override
+            public int compare(Movie.Video a, Movie.Video b) {
+                return Double.compare(
+                        SourceHealthManager.score(b == null ? null : b.sourceKey),
+                        SourceHealthManager.score(a == null ? null : a.sourceKey));
+            }
+        });
+        if (searchAdapter.getData().size() > 0) {
+            searchAdapter.addData(batch);
+        } else {
+            revealAndSetResults(batch);
+        }
+    }
+
     private void searchData(AbsXml absXml) {
+        List<Movie.Video> data = new ArrayList<>();
         if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
-            List<Movie.Video> data = new ArrayList<>();
             for (Movie.Video video : absXml.movie.videoList) {
                 if (video == null) continue;
                 if (TitleNormalizer.isAdultContent(video.type, video.name)) continue;
                 if (M3u8AdRuleSet.getActive().isExcludedRecord(video.sourceKey, null, video.id)) continue;
                 data.add(video);
             }
+        }
+
+        boolean alreadyFlushed = earlyReturnCoordinator == null || earlyReturnCoordinator.isEarlyFlushed();
+        long flushDelay = earlyReturnCoordinator == null
+                ? 0L
+                : earlyReturnCoordinator.onSourceCompleted(data.size(), SystemClock.elapsedRealtime());
+
+        if (alreadyFlushed) {
             if (!data.isEmpty()) {
                 if (searchAdapter.getData().size() > 0) {
                     searchAdapter.addData(data);
                 } else {
-                    showSuccess();
-                    searchAdapter.setNewData(data);
-                    tv_history.setVisibility(View.GONE);
-                    searchTips.setVisibility(View.GONE);
-                    llWord.setVisibility(View.GONE);
-                    mGridView.setVisibility(View.VISIBLE);
+                    revealAndSetResults(data);
                 }
+            }
+        } else {
+            pendingSearchBatch.addAll(data);
+            if (flushDelay == 0L) {
+                clearEarlyFlushTimer();
+                flushPendingSearchBatch();
+            } else if (flushDelay > 0L && earlyFlushRunnable == null) {
+                final long expectedToken = searchGate.token();
+                earlyFlushRunnable = () -> {
+                    earlyFlushRunnable = null;
+                    if (!searchGate.accepts(expectedToken)) return;
+                    if (earlyReturnCoordinator != null && earlyReturnCoordinator.markEarlyFlushed()) {
+                        flushPendingSearchBatch();
+                    }
+                };
+                earlyReturnHandler.postDelayed(earlyFlushRunnable, flushDelay);
             }
         }
 
         int count = allRunCount.decrementAndGet();
         if (count <= 0) {
+            clearEarlyFlushTimer();
+            flushPendingSearchBatch();
             if (searchAdapter.getData().size() <= 0) {
                 showEmpty();
             }
@@ -810,6 +876,9 @@ public class SearchActivity extends BaseActivity {
     }
 
     private void cancel() {
+        clearEarlyFlushTimer();
+        earlyReturnCoordinator = null;
+        pendingSearchBatch.clear();
         searchGate.cancel();
         OkGo.getInstance().cancelTag("search");
     }

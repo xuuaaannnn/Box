@@ -7,7 +7,6 @@ import android.os.Looper;
 import androidx.core.os.HandlerCompat;
 import androidx.multidex.MultiDexApplication;
 
-import com.github.catvod.crawler.JarLoader;
 import com.github.catvod.crawler.JsLoader;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.callback.EmptyCallback;
@@ -22,17 +21,15 @@ import com.github.tvbox.osc.util.LocaleHelper;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.PlayerHelper;
+import com.github.tvbox.osc.util.SourceHealthManager;
 import com.github.tvbox.osc.util.SubtitleHelper;
 import com.hjq.permissions.XXPermissions;
 import com.kingja.loadsir.core.LoadSir;
 import com.orhanobut.hawk.Hawk;
 import com.p2p.P2PClass;
 import com.whl.quickjs.android.QuickJSLoader;
-import com.yanzhenjie.andserver.AndServer;
-import com.yanzhenjie.andserver.Server;
 
 import java.io.File;
-import java.util.concurrent.TimeUnit;
 
 import xyz.doikki.videoplayer.ijk.IjkPlayer;
 
@@ -53,7 +50,6 @@ public class App extends MultiDexApplication {
     public static String burl;
     private static String dashData;
     public static ViewPump viewPump = null;
-    private static Server server = null;
     private final Handler handler;
 
     public App() {
@@ -143,7 +139,6 @@ public class App extends MultiDexApplication {
         }
     }
 
-
     private void initParams() {
         // Hawk
         Hawk.init(this).build();
@@ -194,7 +189,7 @@ public class App extends MultiDexApplication {
         super.onTerminate();
         JsLoader.destroy();
         IjkPlayer.shutdownReleaseQueue();
-        com.github.tvbox.osc.util.SourceHealthManager.flushNowAsync();
+        SourceHealthManager.flushNowAsync();
     }
 
     public void setDashData(String data) {
@@ -207,7 +202,7 @@ public class App extends MultiDexApplication {
 
     public static void startWebserver() {
         // Unified single local HTTP gateway: /api/updateUrl and /api/remote/version are now
-        // served directly by RemoteServer (ControlManager) to avoid running a redundant AndServer instance.
+        // served directly by RemoteServer (ControlManager) without a redundant second HTTP server.
         ControlManager.get().startServer();
     }
 

@@ -43,9 +43,10 @@ import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.bean.VodSeriesGroup;
 import com.github.tvbox.osc.cache.RoomDataManger;
 import com.github.tvbox.osc.core.history.HistoryRepository;
+import com.github.tvbox.osc.core.playback.M3u8AdRuleSet;
 import com.github.tvbox.osc.core.player.BackgroundTaskGate;
+import com.github.tvbox.osc.core.search.TitleNormalizer;
 import com.github.tvbox.osc.event.RefreshEvent;
-import com.github.tvbox.osc.player.controller.VodController;
 import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.server.PlayService;
@@ -62,7 +63,7 @@ import com.github.tvbox.osc.util.FeatureFlags;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.ImgUtil;
 import com.github.tvbox.osc.util.SearchHelper;
-import com.github.tvbox.osc.util.StringUtils;
+import com.github.tvbox.osc.util.SourceHealthManager;
 import com.github.tvbox.osc.util.SubtitleHelper;
 import com.github.tvbox.osc.util.thunder.Thunder;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
@@ -82,10 +83,6 @@ import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 import org.json.JSONObject;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -996,7 +993,7 @@ public class DetailActivity extends BaseActivity {
         final String title = searchTitle;
         if (requestId == 0) return;
         // 优先提供本地分词结果，避免第三方分词接口超时影响换源
-        List<String> localWords = com.github.tvbox.osc.core.search.TitleNormalizer.tokenizeLocal(title);
+        List<String> localWords = TitleNormalizer.tokenizeLocal(title);
         if (!localWords.isEmpty()) {
             quickSearchWord.clear();
             quickSearchWord.addAll(localWords);
@@ -1061,7 +1058,7 @@ public class DetailActivity extends BaseActivity {
             }
             candidateKeys.add(bean.getKey());
         }
-        List<String> siteKey = com.github.tvbox.osc.util.SourceHealthManager.selectHealthyOrFallback(candidateKeys, title);
+        List<String> siteKey = SourceHealthManager.selectHealthyOrFallback(candidateKeys, title);
         for (String key : siteKey) {
             quickSearchGate.execute(() -> {
                 if (quickSearchGate.accepts(requestId)) {
@@ -1085,9 +1082,9 @@ public class DetailActivity extends BaseActivity {
                 // 去除当前相同的影片、成人栏目与硬编码广告黑名单
                 if (video.sourceKey.equals(sourceKey) && video.id.equals(vodId))
                     continue;
-                if (com.github.tvbox.osc.core.search.TitleNormalizer.isAdultContent(video.type, video.name))
+                if (TitleNormalizer.isAdultContent(video.type, video.name))
                     continue;
-                if (com.github.tvbox.osc.core.playback.M3u8AdRuleSet.getActive().isExcludedRecord(video.sourceKey, null, video.id))
+                if (M3u8AdRuleSet.getActive().isExcludedRecord(video.sourceKey, null, video.id))
                     continue;
                 data.add(video);
             }
@@ -1299,7 +1296,6 @@ public class DetailActivity extends BaseActivity {
     //    }
     //    return super.dispatchTouchEvent(ev);
     //}
-
 
     public void toggleFullPreview() {
         if (windowsPreview == null) {

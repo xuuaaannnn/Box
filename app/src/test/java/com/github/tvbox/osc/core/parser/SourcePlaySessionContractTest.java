@@ -15,6 +15,7 @@ public class SourcePlaySessionContractTest {
         String source = read("src/main/java/com/github/tvbox/osc/viewmodel/SourceViewModel.java");
         String activity = read("src/main/java/com/github/tvbox/osc/ui/activity/PlayActivity.java");
         String fragment = read("src/main/java/com/github/tvbox/osc/ui/fragment/PlayFragment.java");
+        String resolver = read("src/main/java/com/github/tvbox/osc/player/session/MediaResolveCoordinator.java");
         assertFalse(jsonParallel.contains("dispatcher().cancelAll()"));
         assertFalse(jsonParallel.contains("static ExecutorService executorService"));
         assertFalse(source.contains("future = threadPoolGetPlay.submit(callable)"));
@@ -25,8 +26,7 @@ public class SourcePlaySessionContractTest {
         assertFalse(source.contains("CompletableFuture"));
         assertTrue(activity.contains("sourceViewModel.cancelPlay()"));
         assertTrue(fragment.contains("sourceViewModel.cancelPlay()"));
-        assertTrue(activity.contains("SuperParse.doJsonJx(superRequestId, sourceUrl)"));
-        assertTrue(fragment.contains("SuperParse.doJsonJx(superRequestId, sourceUrl)"));
+        assertTrue(resolver.contains("SuperParse.doJsonJx(superRequestId, sourceUrl)"));
     }
 
     @Test public void playSourceHasNoSilentEmptyCatchThatSuppressesCleanupFailures() throws Exception {

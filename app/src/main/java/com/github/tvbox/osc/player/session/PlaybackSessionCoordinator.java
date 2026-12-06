@@ -3,14 +3,15 @@ package com.github.tvbox.osc.player.session;
 import android.app.Activity;
 import android.content.Context;
 import android.os.SystemClock;
-import android.widget.Toast;
 
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.cache.CacheManager;
 import com.github.tvbox.osc.core.playback.BoundedPreparationQueue;
+import com.github.tvbox.osc.core.playback.M3u8EvidenceFilter;
 import com.github.tvbox.osc.core.playback.PlaybackGeneration;
 import com.github.tvbox.osc.core.playback.PlaybackSessionState;
 import com.github.tvbox.osc.core.playback.PreparedPlaylist;
+import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.player.thirdparty.Kodi;
 import com.github.tvbox.osc.player.thirdparty.MXPlayer;
 import com.github.tvbox.osc.player.thirdparty.ReexPlayer;
@@ -36,6 +37,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import xyz.doikki.videoplayer.exo.ExoMediaPlayer;
+import xyz.doikki.videoplayer.player.AbstractPlayer;
+import xyz.doikki.videoplayer.player.BaseVideoView;
 import xyz.doikki.videoplayer.player.ProgressManager;
 
 /**
@@ -54,6 +58,7 @@ public final class PlaybackSessionCoordinator {
         String progressKey();
         long videoDuration();
         HashMap<String, String> lastPlaybackHeaders();
+        String activeSessionId();
         boolean isSessionActive(String expectedSessionId);
         void onPlayReadyUrl(String expectedSessionId, String url, HashMap<String, String> headers);
         void onPlayEpisodeOrLineChanged();
@@ -154,15 +159,57 @@ public final class PlaybackSessionCoordinator {
     }
 
     public void onProgressTick(int positionMs, int durationMs) {
+        onProgressTick(positionMs, durationMs, -1L, false, false);
+    }
+
+    public void onProgressTick(MyVideoView videoView, int positionMs, int durationMs) {
+        long bufferedPositionMs = -1L;
+        boolean paused = false;
+        boolean buffering = false;
+        if (videoView != null) {
+            AbstractPlayer mediaPlayer = videoView.getMediaPlayer();
+            if (mediaPlayer instanceof ExoMediaPlayer) {
+                bufferedPositionMs = ((ExoMediaPlayer) mediaPlayer).getBufferedPositionMs();
+            } else if (durationMs > 0) {
+                int pct = videoView.getBufferedPercentage();
+                if (pct > 0) {
+                    bufferedPositionMs = (long) (durationMs * (Math.min(100, pct) / 100.0d));
+                } else {
+                    // Non-Exo kernels that omit buffer percentage still get 20s frozen-playhead stall detection
+                    // without false-firing low-buffer slope failover.
+                    bufferedPositionMs = positionMs + 60_000L;
+                }
+            }
+            int playState = videoView.getCurrentPlayState();
+            paused = playState == BaseVideoView.STATE_PAUSED;
+            buffering = playState == BaseVideoView.STATE_BUFFERING;
+        }
+        onProgressTick(positionMs, durationMs, bufferedPositionMs, paused, buffering);
+    }
+
+    public void onProgressTick(int positionMs, int durationMs, long bufferedPositionMs,
+                               boolean paused, boolean buffering) {
         VodInfo vod = host.vodInfo();
         if (vod == null || vod.seriesMap == null || durationMs <= 0) return;
+        long nowMs = SystemClock.elapsedRealtime();
         List<VodInfo.VodSeries> list = vod.seriesMap.get(vod.playFlag);
         boolean hasNext = list != null && vod.getplayIndex() + 1 < list.size();
         JSONObject cfg = host.playerConfig();
         int et = cfg == null ? 0 : cfg.optInt("et", 0);
 
         PlaybackSessionState.ProgressActions actions = state.onProgressTick(
-                SystemClock.elapsedRealtime(), positionMs, durationMs, et, hasNext);
+                nowMs, positionMs, durationMs, et, hasNext);
+
+        if (bufferedPositionMs >= 0L) {
+            double bufferAheadSec = Math.max(0.0d, (bufferedPositionMs - positionMs) / 1000.0d);
+            boolean hasAlt = PlaybackAssistant.findNextHealthyPlayLine(vod, state.switchBudget(), nowMs) != null;
+            if (state.shouldProactivelyFailover(nowMs, positionMs / 1000.0d, bufferAheadSec, paused, buffering, hasAlt)) {
+                PlaybackTrace.event(host.activeSessionId(), "BUFFER_PROACTIVE_FAILOVER",
+                        "aheadSec=" + (int) bufferAheadSec);
+                executeAutoRetry();
+                return;
+            }
+        }
 
         if (actions.triggerNextPreload) {
             PlaybackAssistant.preloadNextEpisodeAsync(
@@ -391,6 +438,13 @@ public final class PlaybackSessionCoordinator {
                         PlaybackTrace.dumpPlaylist(expectedSessionId, "purified", outcome.content);
                     }
                     String effectivePlaylist = outcome.content == null ? content : outcome.content;
+                    double candidateDurationSec = M3u8EvidenceFilter.totalDurationSeconds(effectivePlaylist);
+                    if (!state.acceptCandidatePlaylistDuration(candidateDurationSec)) {
+                        PlaybackTrace.event(expectedSessionId, "M3U8_ALIGNMENT_REJECT",
+                                "candidateSec=" + (int) candidateDurationSec);
+                        return new PreparedPlaylist(null, null, "alignment-reject", "duration-mismatch",
+                                0, outcome.costMs, java.util.Collections.<String, String>emptyMap());
+                    }
                     PlaybackAssistant.warmFirstSegmentAsync(M3U8.resolveAll(baseUrl, effectivePlaylist), headers);
                     Map<String, String> targets = new LinkedHashMap<>();
                     String proxyBase = "http://127.0.0.1:" + RemoteServer.serverPort
@@ -407,6 +461,12 @@ public final class PlaybackSessionCoordinator {
                     @Override
                     public void onReady(PreparedPlaylist prepared) {
                         if (!host.isSessionActive(expectedSessionId) || !RemoteServer.isPlaybackActive(generation)) {
+                            return;
+                        }
+                        if ("alignment-reject".equals(prepared.mode)) {
+                            if (!executeAutoRetry()) {
+                                host.onPlayReadyUrl(expectedSessionId, sourceUrl, headers);
+                            }
                             return;
                         }
                         if (RemoteServer.putM3u8Session(generation, prepared.proxyContent, headers, prepared.targets) == null) {

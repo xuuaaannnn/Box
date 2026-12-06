@@ -18,15 +18,21 @@ public class PlaybackUiContractTest {
             assertTrue(source.contains("playUrl(String expectedSessionId"));
             assertTrue(source.contains("startPlayUrl(String expectedSessionId"));
             assertTrue(source.contains("thunderSessionId"));
-            assertTrue(source.contains("parseSessionId"));
-            assertTrue(source.contains("SysWebClient(String sessionId)"));
-            assertTrue(source.contains("XWalkWebClient(XWalkView view, String sessionId)"));
             assertTrue(source.contains("SourceViewModel.PLAY_SESSION_KEY"));
             assertTrue(source.contains("isPlaybackActive(expectedSessionId)"));
+            assertTrue(source.contains("MediaResolveCoordinator"));
             assertFalse(source.contains("SuperParse.stopJsonJx();"));
             assertFalse(source.contains(".tag(\"m3u8-1\")"));
             assertFalse(source.contains(".tag(\"m3u8-2\")"));
         }
+        String resolver = read("src/main/java/com/github/tvbox/osc/player/session/MediaResolveCoordinator.java");
+        assertTrue(resolver.contains("parseSessionId"));
+        assertTrue(resolver.contains("SysWebClient(String sessionId)"));
+        assertTrue(resolver.contains("XWalkWebClient(XWalkView view, String sessionId)"));
+        assertTrue(resolver.contains("host.isSessionActive(parseSessionId)"));
+        assertTrue(resolver.contains("host.isSessionActive(expectedSessionId)"));
+        assertTrue(resolver.contains("host.isSessionActive(sessionId)"));
+        assertFalse(resolver.contains("SuperParse.stopJsonJx();"));
         String server = read("src/main/java/com/github/tvbox/osc/server/RemoteServer.java");
         assertFalse(server.contains("m3u8Sessions.put"));
         assertFalse(server.contains("session.getParms().get(\"url\")"));

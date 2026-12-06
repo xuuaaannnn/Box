@@ -27,6 +27,7 @@ public final class PlaybackSessionState {
 
     private final SwitchBudget switchBudget;
     private final NextEpisodePreloadCache preloadCache;
+    private final BufferStallPolicy bufferStallPolicy;
 
     private int autoRetryCount = 0;
     private long playStartedAtMs = 0L;
@@ -35,18 +36,27 @@ public final class PlaybackSessionState {
     private boolean upNextPromptShown = false;
     private boolean rolloverRecorded = false;
     private double activeDurationSec = 0.0d;
+    private boolean pendingAutoFailover = false;
+    private double preFailoverDurationSec = 0.0d;
 
     public PlaybackSessionState() {
-        this(new SwitchBudget(), new NextEpisodePreloadCache());
+        this(new SwitchBudget(), new NextEpisodePreloadCache(), new BufferStallPolicy());
     }
 
     public PlaybackSessionState(SwitchBudget switchBudget, NextEpisodePreloadCache preloadCache) {
+        this(switchBudget, preloadCache, new BufferStallPolicy());
+    }
+
+    public PlaybackSessionState(SwitchBudget switchBudget, NextEpisodePreloadCache preloadCache,
+                                BufferStallPolicy bufferStallPolicy) {
         this.switchBudget = switchBudget == null ? new SwitchBudget() : switchBudget;
         this.preloadCache = preloadCache == null ? new NextEpisodePreloadCache() : preloadCache;
+        this.bufferStallPolicy = bufferStallPolicy == null ? new BufferStallPolicy() : bufferStallPolicy;
     }
 
     public SwitchBudget switchBudget() { return switchBudget; }
     public NextEpisodePreloadCache preloadCache() { return preloadCache; }
+    public BufferStallPolicy bufferStallPolicy() { return bufferStallPolicy; }
 
     public synchronized void onPlayStarted(long nowMs) {
         this.playStartedAtMs = nowMs;
@@ -55,10 +65,13 @@ public final class PlaybackSessionState {
         this.upNextPromptShown = false;
         this.rolloverRecorded = false;
         this.activeDurationSec = 0.0d;
+        this.bufferStallPolicy.reset(nowMs);
     }
 
     public synchronized void onManualEpisodeOrLineChange() {
         this.autoRetryCount = 0;
+        this.pendingAutoFailover = false;
+        this.preFailoverDurationSec = 0.0d;
         this.preloadCache.invalidate();
         this.switchBudget.resetForEpisode();
     }
@@ -135,7 +148,45 @@ public final class PlaybackSessionState {
     }
 
     public synchronized void recordAutoLineSwitch(long nowMs) {
+        if (activeDurationSec > 0.0d) {
+            preFailoverDurationSec = activeDurationSec;
+            pendingAutoFailover = true;
+        }
         switchBudget.recordAutoSwitch(nowMs);
         preloadCache.invalidate();
+    }
+
+    /**
+     * Evaluates low-buffer slope & stall status; returns true if proactive failover should trigger.
+     */
+    public synchronized boolean shouldProactivelyFailover(long nowMs, double positionSec,
+                                                          double bufferAheadSec, boolean paused,
+                                                          boolean buffering, boolean hasAlternative) {
+        BufferStallPolicy.Verdict verdict = bufferStallPolicy.evaluate(
+                nowMs, positionSec, bufferAheadSec, paused, buffering, hasAlternative);
+        return (verdict == BufferStallPolicy.Verdict.LOW_BUFFER_TAKEOVER
+                || verdict == BufferStallPolicy.Verdict.STALLED)
+                && hasAlternative
+                && switchBudget.canAutoSwitch(nowMs);
+    }
+
+    /**
+     * Validates candidate HLS duration against pre-failover active duration using TimelineAlignmentGuard.
+     * Returns false only on explicit duration mismatch during automatic failover.
+     */
+    public synchronized boolean acceptCandidatePlaylistDuration(double candidateDurationSec) {
+        if (!pendingAutoFailover || preFailoverDurationSec <= 0.0d) {
+            if (candidateDurationSec > 0.0d) activeDurationSec = candidateDurationSec;
+            return true;
+        }
+        TimelineAlignmentGuard.Verdict verdict = TimelineAlignmentGuard.evaluateDuration(
+                preFailoverDurationSec, candidateDurationSec);
+        if (verdict == TimelineAlignmentGuard.Verdict.MISMATCH) {
+            return false;
+        }
+        pendingAutoFailover = false;
+        preFailoverDurationSec = 0.0d;
+        if (candidateDurationSec > 0.0d) activeDurationSec = candidateDurationSec;
+        return true;
     }
 }

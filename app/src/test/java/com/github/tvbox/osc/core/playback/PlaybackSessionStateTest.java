@@ -48,4 +48,24 @@ public class PlaybackSessionStateTest {
         assertEquals(PlaybackSessionState.RetryAction.GIVE_UP,
                 state.decideRetry(27_000L, false, "line2"));
     }
+
+    @Test
+    public void proactiveFailoverTriggersOnStallOrDrainingLowBufferAndRejectsMismatchedDuration() {
+        PlaybackSessionState state = new PlaybackSessionState();
+        state.onPlayStarted(1_000L);
+        // Active episode is 2400s (40 min)
+        state.onProgressTick(2_000L, 120_000L, 2_400_000L, 0, true);
+
+        // Low buffer declining while buffering over >=5s window -> proactive failover
+        assertFalse(state.shouldProactivelyFailover(3_000L, 120.0d, 4.0d, false, true, true));
+        assertTrue(state.shouldProactivelyFailover(8_500L, 120.0d, 2.0d, false, true, true));
+
+        // Record auto switch; TimelineAlignmentGuard rejects a mismatched 90s trailer playlist
+        state.recordAutoLineSwitch(8_500L);
+        assertFalse(state.acceptCandidatePlaylistDuration(90.0d));
+        // Accepts an aligned ~2410s full episode playlist and clears pending failover check
+        assertTrue(state.acceptCandidatePlaylistDuration(2_410.0d));
+        // Subsequent manual/normal duration changes pass freely
+        assertTrue(state.acceptCandidatePlaylistDuration(1_800.0d));
+    }
 }
