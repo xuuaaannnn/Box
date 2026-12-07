@@ -124,6 +124,11 @@ public class SystemArchitectureContractTest {
         assertTrue(controller.contains("SourceHealthManager::score"));
         assertTrue(controller.contains("rankedGroups()"));
         assertTrue(controller.contains("SourceHealthManager.score("));
+        assertTrue(search.contains("SearchSuggestCache"));
+        assertTrue(search.contains("fetchFallbackSuggest("));
+        assertFalse("Static search-titles.tsv must stay removed",
+                new File("app/src/main/assets/search-titles.tsv").exists()
+                        || new File("src/main/assets/search-titles.tsv").exists());
     }
 
     @Test

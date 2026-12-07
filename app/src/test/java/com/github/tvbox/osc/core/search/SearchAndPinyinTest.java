@@ -4,8 +4,8 @@ import com.github.tvbox.osc.core.playback.M3u8AdRuleSet;
 
 import org.junit.Test;
 
-import java.io.File;
-import java.io.FileInputStream;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -158,46 +158,32 @@ public class SearchAndPinyinTest {
     }
 
     @Test
-    public void offlinePinyinIndexResolvesRealBundledAssetIncludingJmdsAndPolyphonicTitles() throws Exception {
-        File tsv = new File("src/main/assets/search-titles.tsv");
-        if (!tsv.isFile()) tsv = new File("app/src/main/assets/search-titles.tsv");
-        assertTrue("Bundled search-titles.tsv must exist", tsv.isFile());
+    public void searchSuggestCacheHandlesLruTtlNormalizationAndHistoryMerge() {
+        final long[] now = {1000L};
+        SearchSuggestCache cache = new SearchSuggestCache(2, 60_000L, () -> now[0]);
+        assertTrue(cache.get("JMDS") == null);
 
-        PinyinInitialsIndex index;
-        try (FileInputStream in = new FileInputStream(tsv)) {
-            index = PinyinInitialsIndex.load(in);
-        }
-        assertTrue("Expected > 30000 titles", index.size() > 30000);
+        cache.put("JMDS", Arrays.asList("<hl>绝命毒师</hl>", "绝命毒师第一季", "绝命毒师", " "));
+        List<String> cached = cache.get("  jmds ");
+        assertEquals(Arrays.asList("绝命毒师", "绝命毒师第一季"), cached);
 
-        List<String> jmds = index.suggest("JMDS", 15);
-        assertFalse(jmds.isEmpty());
-        assertEquals("绝命毒师 must be #1 for JMDS even offline", "绝命毒师", jmds.get(0));
-        assertTrue("Subtitle boundary match should stay", jmds.contains("续命之徒:绝命毒师电影"));
-        assertFalse("Mid-word substring junk must be excluded", jmds.contains("破产姐妹 第四季"));
-        assertFalse("Mid-word substring junk must be excluded", jmds.contains("外星居民第四季"));
+        // LRU eviction at capacity 2
+        cache.put("FSLS", Collections.singletonList("风骚律师"));
+        cache.put("LLDQ", Collections.singletonList("流浪地球"));
+        assertTrue(cache.get("JMDS") == null);
+        assertEquals(Collections.singletonList("流浪地球"), cache.get("LLDQ"));
 
-        List<String> merged = PinyinInitialsIndex.mergeSuggestions(
-                java.util.Arrays.asList("<hl>绝命毒师</hl>", "绝命毒师第一季"),
-                jmds,
-                10);
-        assertEquals("绝命毒师", merged.get(0));
-        assertEquals("绝命毒师第一季", merged.get(1));
-        assertEquals(1, java.util.Collections.frequency(merged, "绝命毒师"));
+        // TTL expiry
+        now[0] += 60_001L;
+        assertTrue(cache.get("LLDQ") == null);
 
-        List<String> lldq = index.suggest("lldq", 10);
-        assertFalse(lldq.isEmpty());
-        boolean foundWanderingEarth = false;
-        for (String t : lldq) {
-            if (t.contains("流浪地球")) {
-                foundWanderingEarth = true;
-                break;
-            }
-        }
-        assertTrue("Expected 流浪地球 in suggestions for lldq, got: " + lldq, foundWanderingEarth);
+        // Local search history hint matching and deduplicated merge
+        List<String> hints = SearchSuggestCache.matchHistory(
+                "绝命", Arrays.asList("绝命毒师", "流浪地球", "续命之徒：绝命毒师电影"), 5);
+        assertEquals(Arrays.asList("绝命毒师", "续命之徒：绝命毒师电影"), hints);
 
-        // Polyphonic test: 女人我最大 (primary nrwzd, variants nr|r|w|z|d -> rrwzd also matches)
-        List<String> poly = index.suggest("rrwzd", 10);
-        assertTrue("Expected 女人我最大 in polyphonic match, got: " + poly, poly.contains("女人我最大"));
-        assertFalse(PinyinInitialsIndex.isAsciiInitialsQuery("流浪地球"));
+        List<String> merged = SearchSuggestCache.mergeSuggestions(
+                Arrays.asList("<hl>绝命毒师</hl>", "绝命毒师第五季"), hints, 10);
+        assertEquals(Arrays.asList("绝命毒师", "绝命毒师第五季", "续命之徒：绝命毒师电影"), merged);
     }
 }
