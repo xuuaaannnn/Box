@@ -22,6 +22,8 @@ public final class SearchAggregator<T> {
         String typeName(T item);
         String note(T item);
         int year(T item);
+        default String actor(T item) { return null; }
+        default String director(T item) { return null; }
     }
 
     public interface HealthLookup {
@@ -42,26 +44,49 @@ public final class SearchAggregator<T> {
         public int sourceCount() { return alternatives.size(); }
     }
 
+    private static final class Bucket<T> {
+        String key;
+        final String normTitle;
+        int knownYear;
+        final List<T> items = new ArrayList<>(4);
+
+        Bucket(String key, String normTitle, int knownYear) {
+            this.key = key;
+            this.normTitle = normTitle;
+            this.knownYear = knownYear;
+        }
+    }
+
     private final Adapter<T> adapter;
     private final HealthLookup health;
     private final M3u8AdRuleSet adRules;
     private final boolean filterAdult;
-    private final String normalizedQuery;
-    private final Map<String, List<T>> grouped = new LinkedHashMap<>();
+    private final boolean allowPersonMatch;
+    private final String rawQuery;
+    private final Map<String, List<Bucket<T>>> bucketsByNorm = new LinkedHashMap<>();
+    private final List<Bucket<T>> allBuckets = new ArrayList<>();
 
     public SearchAggregator(String query, Adapter<T> adapter, HealthLookup health,
                             M3u8AdRuleSet adRules, boolean filterAdult) {
-        this.normalizedQuery = TitleNormalizer.normalize(query);
+        this(query, adapter, health, adRules, filterAdult, true);
+    }
+
+    public SearchAggregator(String query, Adapter<T> adapter, HealthLookup health,
+                            M3u8AdRuleSet adRules, boolean filterAdult, boolean allowPersonMatch) {
+        this.rawQuery = query == null ? "" : query;
         this.adapter = adapter;
         this.health = health;
         this.adRules = adRules == null ? M3u8AdRuleSet.getActive() : adRules;
         this.filterAdult = filterAdult;
+        this.allowPersonMatch = allowPersonMatch;
     }
 
     /**
-     * Adds an item if it passes adult/excluded-record checks.
-     * Returns true if this item created a brand new title group (i.e., should be appended
-     * to a deduplicated feed), false if filtered out or merged into an existing group.
+     * Adds an item if it passes adult, excluded-entry, and search-query relevance checks.
+     * Merges entries whose normalized title matches unless both carry distinct valid years (> 1900),
+     * preventing year=0 vs year=2008 from splitting the same work into duplicate cards.
+     *
+     * @return true if this item created a brand new title group, false if filtered or merged.
      */
     public synchronized boolean add(T item) {
         if (item == null) return false;
@@ -69,44 +94,69 @@ public final class SearchAggregator<T> {
         String type = adapter.typeName(item);
         String sourceKey = adapter.sourceKey(item);
         String vodId = adapter.vodId(item);
+        String actor = adapter.actor(item);
+        String director = adapter.director(item);
 
         if (filterAdult && TitleNormalizer.isAdultContent(type, title)) return false;
         if (adRules != null && adRules.isExcludedRecord(sourceKey, null, vodId)) return false;
+        if (!TitleNormalizer.matchesSearchQuery(rawQuery, title, actor, director, allowPersonMatch)) {
+            return false;
+        }
 
         String norm = TitleNormalizer.normalize(title);
         if (norm.length() == 0) norm = title == null ? "" : title.trim();
         int year = adapter.year(item);
-        String key = year > 1900 ? (norm + "|" + year) : norm;
+        int validYear = year > 1900 ? year : 0;
 
-        List<T> bucket = grouped.get(key);
-        if (bucket == null) {
-            bucket = new ArrayList<>(4);
-            bucket.add(item);
-            grouped.put(key, bucket);
+        List<Bucket<T>> candidates = bucketsByNorm.get(norm);
+        if (candidates == null) {
+            candidates = new ArrayList<>(2);
+            bucketsByNorm.put(norm, candidates);
+        }
+
+        Bucket<T> target = null;
+        for (Bucket<T> candidate : candidates) {
+            if (validYear == 0 || candidate.knownYear == 0 || candidate.knownYear == validYear) {
+                target = candidate;
+                break;
+            }
+        }
+
+        if (target == null) {
+            String key = validYear > 0 ? (norm + "|" + validYear) : norm;
+            Bucket<T> bucket = new Bucket<>(key, norm, validYear);
+            bucket.items.add(item);
+            candidates.add(bucket);
+            allBuckets.add(bucket);
             return true;
         }
+
+        if (target.knownYear == 0 && validYear > 0) {
+            target.knownYear = validYear;
+            target.key = norm + "|" + validYear;
+        }
         // Avoid duplicate (sourceKey, vodId) within the same group.
-        for (T existing : bucket) {
+        for (T existing : target.items) {
             if (safeEquals(adapter.sourceKey(existing), sourceKey)
                     && safeEquals(adapter.vodId(existing), vodId)) {
                 return false;
             }
         }
-        bucket.add(item);
+        target.items.add(item);
         return false;
     }
 
     public synchronized List<Group<T>> rankedGroups() {
-        List<Group<T>> result = new ArrayList<>(grouped.size());
-        for (Map.Entry<String, List<T>> entry : grouped.entrySet()) {
-            List<T> items = new ArrayList<>(entry.getValue());
+        List<Group<T>> result = new ArrayList<>(allBuckets.size());
+        for (Bucket<T> bucket : allBuckets) {
+            List<T> items = new ArrayList<>(bucket.items);
             Collections.sort(items, new Comparator<T>() {
                 @Override
                 public int compare(T a, T b) {
                     return Double.compare(itemRank(b), itemRank(a));
                 }
             });
-            result.add(new Group<>(entry.getKey(), items.get(0), Collections.unmodifiableList(items)));
+            result.add(new Group<>(bucket.key, items.get(0), Collections.unmodifiableList(items)));
         }
         Collections.sort(result, new Comparator<Group<T>>() {
             @Override
@@ -118,11 +168,12 @@ public final class SearchAggregator<T> {
     }
 
     public synchronized void clear() {
-        grouped.clear();
+        bucketsByNorm.clear();
+        allBuckets.clear();
     }
 
     public synchronized int groupCount() {
-        return grouped.size();
+        return allBuckets.size();
     }
 
     private double groupRank(Group<T> group) {
@@ -132,16 +183,8 @@ public final class SearchAggregator<T> {
     }
 
     private double itemRank(T item) {
-        String norm = TitleNormalizer.normalize(adapter.title(item));
-        double relevance = 0.0d;
-        if (normalizedQuery.length() > 0) {
-            if (norm.equals(normalizedQuery)) relevance = 2.0d;
-            else if (norm.startsWith(normalizedQuery)) relevance = 1.2d;
-            else if (norm.contains(normalizedQuery)) relevance = 0.7d;
-        }
-        if (TitleNormalizer.isTrailer(adapter.title(item), adapter.note(item))) {
-            relevance -= 0.8d;
-        }
+        double relevance = TitleNormalizer.titleRelevanceScore(
+                rawQuery, adapter.title(item), adapter.note(item), adapter.actor(item), adapter.director(item));
         double sourceScore = health == null ? 0.5d : health.score(adapter.sourceKey(item));
         return relevance + sourceScore;
     }

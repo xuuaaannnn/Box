@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -36,6 +38,7 @@ import com.github.tvbox.osc.bean.AbsXml;
 import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.cache.SearchHistory;
+import com.github.tvbox.osc.core.search.PinyinInitialsIndex;
 import com.github.tvbox.osc.data.SearchPresenter;
 import com.github.tvbox.osc.event.InputMsgEvent;
 import com.github.tvbox.osc.event.RefreshEvent;
@@ -53,11 +56,11 @@ import com.github.tvbox.osc.ui.tv.widget.SearchKeyboard;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.OfflinePinyinHelper;
+import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SearchSessionController;
 import com.github.tvbox.osc.util.SettingsUtil;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -174,6 +177,9 @@ public class SearchActivity extends BaseActivity {
     }
 
     private final SearchSessionController searchController = new SearchSessionController("source", "search");
+    private final Handler recHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingRecRunnable;
+    private boolean suppressRecOnce = false;
 
     private void initView() {
         EventBus.getDefault().register(this);
@@ -205,6 +211,7 @@ public class SearchActivity extends BaseActivity {
                 keyword = wordAdapter.getItem(position);
                 String[] split = keyword.split("\uFEFF");
                 keyword = split[split.length - 1];
+                suppressRecOnce = true;
                 etSearch.setText(keyword);
                 if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
                     Bundle bundle = new Bundle();
@@ -300,12 +307,19 @@ public class SearchActivity extends BaseActivity {
 
             public void afterTextChanged(Editable s) {
                 keyword = s.toString().trim();
+                boolean suppress = suppressRecOnce;
+                suppressRecOnce = false;
                 if (TextUtils.isEmpty(keyword)) {
                     cancel();
                     tv_history.setVisibility(View.VISIBLE);
                     searchTips.setVisibility(View.VISIBLE);
                     llWord.setVisibility(View.VISIBLE);
                     mGridView.setVisibility(View.GONE);
+                    wordAdapter.setNewData(hots);
+                    mGridViewWord.smoothScrollToPosition(0);
+                    tHotSearchText.setText("热门搜索");
+                } else if (!suppress) {
+                    loadRec(keyword);
                 }
             }
         });
@@ -366,22 +380,11 @@ public class SearchActivity extends BaseActivity {
                     String text = etSearch.getText().toString().trim();
                     text += key;
                     etSearch.setText(text);
-                    if (text.length() > 0) {
-                        loadRec(text);
-                    }
                 } else if (pos == 1) {
                     String text = etSearch.getText().toString().trim();
                     if (text.length() > 0) {
                         text = text.substring(0, text.length() - 1);
                         etSearch.setText(text);
-                    }
-                    if (text.length() > 0) {
-                        loadRec(text);
-                    }
-                    if (text.length() == 0) {
-                        wordAdapter.setNewData(hots);
-                        mGridViewWord.smoothScrollToPosition(0);
-                        tHotSearchText.setText("热门搜索");
                     }
                 } else if (pos == 0) {
                     RemoteDialog remoteDialog = new RemoteDialog(mContext);
@@ -525,6 +528,7 @@ public class SearchActivity extends BaseActivity {
         Collections.reverse(historyList);
         tv_history.setViews(historyList, new FlowLayout.OnItemClickListener() {
             public void onItemClick(String content) {
+                suppressRecOnce = true;
                 etSearch.setText(content);
                 if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
                     Bundle bundle = new Bundle();
@@ -545,55 +549,118 @@ public class SearchActivity extends BaseActivity {
     }
 
     /**
-     * 拼音联想：优先使用内置离线首字母词库秒出结果，无命中时再回退在线联想接口
+     * 拼音与关键词联想：先用内置离线首字母词库 0ms 即时兜底展示，同时防抖请求在线联想接口并合并去重
+     * （在线优先以保证经典剧集与最新热片覆盖，断网时离线结果依然完整可用）。
      */
-    private void loadRec(String key) {
-        List<String> offline = OfflinePinyinHelper.suggest(key, 30);
+    private void loadRec(final String key) {
+        cancelRecSuggest();
+        if (TextUtils.isEmpty(key)) return;
+        final List<String> offline = OfflinePinyinHelper.suggest(key, 30);
         if (!offline.isEmpty()) {
             tHotSearchText.setText("猜你想搜");
             wordAdapter.setNewData(new ArrayList<>(offline));
             mGridViewWord.smoothScrollToPosition(0);
-            return;
         }
-        OkGo.get("https://tv.aiseet.atianqi.com/i-tvbin/qtv_video/search/get_search_smart_box")
-                .params("format", "json")
-                .params("page_num", 0)
-                .params("page_size", 50) //随便改
-                .params("key", key)
-                .execute(new AbsCallback() {
-                    @Override
-                    public void onSuccess(Response response) {
-                        try {
-                            ArrayList hots = new ArrayList<>();
-                            String result = (String) response.body();
-                            Gson gson = new Gson();
-                            JsonElement json = gson.fromJson(result, JsonElement.class);
-                            JsonArray groupDataArr = json.getAsJsonObject()
-                                    .get("data").getAsJsonObject()
-                                    .get("search_data").getAsJsonObject()
-                                    .get("vecGroupData").getAsJsonArray()
-                                    .get(0).getAsJsonObject()
-                                    .get("group_data").getAsJsonArray();
-                            for (JsonElement groupDataElement : groupDataArr) {
-                                JsonObject groupData = groupDataElement.getAsJsonObject();
-                                String keywordTxt = groupData.getAsJsonObject("dtReportInfo")
-                                        .getAsJsonObject("reportData")
-                                        .get("keyword_txt").getAsString();
-                                hots.add(keywordTxt.trim());
+        pendingRecRunnable = () -> {
+            pendingRecRunnable = null;
+            if (!key.equals(keyword) || isFinishing() || isDestroyed()) return;
+            OkGo.<String>get("https://tv.aiseet.atianqi.com/i-tvbin/qtv_video/search/get_search_smart_box")
+                    .client(OkGoHelper.getSearchClient())
+                    .retryCount(0)
+                    .tag("rec_suggest")
+                    .params("format", "json")
+                    .params("page_num", 0)
+                    .params("page_size", 50)
+                    .params("key", key)
+                    .execute(new AbsCallback<String>() {
+                        @Override
+                        public void onSuccess(Response<String> response) {
+                            if (!key.equals(keyword) || isFinishing() || isDestroyed()) return;
+                            try {
+                                ArrayList<String> online = new ArrayList<>();
+                                String result = response.body();
+                                if (TextUtils.isEmpty(result)) return;
+                                JsonElement json = JsonParser.parseString(result);
+                                JsonArray groupDataArr = json.getAsJsonObject()
+                                        .get("data").getAsJsonObject()
+                                        .get("search_data").getAsJsonObject()
+                                        .get("vecGroupData").getAsJsonArray()
+                                        .get(0).getAsJsonObject()
+                                        .get("group_data").getAsJsonArray();
+                                for (JsonElement groupDataElement : groupDataArr) {
+                                    JsonObject groupData = groupDataElement.getAsJsonObject();
+                                    String suggestion = extractSmartBoxKeyword(groupData);
+                                    if (!TextUtils.isEmpty(suggestion)) {
+                                        online.add(suggestion);
+                                    }
+                                }
+                                List<String> merged = PinyinInitialsIndex.mergeSuggestions(online, offline, 50);
+                                if (!merged.isEmpty()) {
+                                    tHotSearchText.setText("猜你想搜");
+                                    wordAdapter.setNewData(new ArrayList<>(merged));
+                                    mGridViewWord.smoothScrollToPosition(0);
+                                }
+                            } catch (Throwable th) {
+                                th.printStackTrace();
                             }
-                            tHotSearchText.setText("猜你想搜");
-                            wordAdapter.setNewData(hots);
-                            mGridViewWord.smoothScrollToPosition(0);
-                        } catch (Throwable th) {
-                            th.printStackTrace();
                         }
-                    }
 
-                    @Override
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                        return response.body().string();
+                        @Override
+                        public String convertResponse(okhttp3.Response response) throws Throwable {
+                            return response.body() == null ? "" : response.body().string();
+                        }
+                    });
+        };
+        recHandler.postDelayed(pendingRecRunnable, 100L);
+    }
+
+    private static String extractSmartBoxKeyword(JsonObject groupData) {
+        if (groupData == null) return "";
+        try {
+            JsonObject dt = groupData.getAsJsonObject("dtReportInfo");
+            if (dt != null && dt.has("reportData")) {
+                JsonObject report = dt.getAsJsonObject("reportData");
+                if (report != null && report.has("keyword_txt") && !report.get("keyword_txt").isJsonNull()) {
+                    String txt = report.get("keyword_txt").getAsString().trim();
+                    if (!txt.isEmpty()) return txt;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Fall through to actionArgs / cell_info fallback.
+        }
+        try {
+            JsonObject action = groupData.getAsJsonObject("action");
+            if (action != null && action.has("actionArgs")) {
+                JsonObject args = action.getAsJsonObject("actionArgs");
+                if (args != null && args.has("search_keyword")) {
+                    JsonObject kw = args.getAsJsonObject("search_keyword");
+                    if (kw != null && kw.has("strVal") && !kw.get("strVal").isJsonNull()) {
+                        String txt = kw.get("strVal").getAsString().trim();
+                        if (!txt.isEmpty()) return txt;
                     }
-                });
+                }
+            }
+        } catch (Throwable ignored) {
+            // Fall through to cell_info title fallback.
+        }
+        try {
+            JsonObject cell = groupData.getAsJsonObject("cell_info");
+            if (cell != null && cell.has("title") && !cell.get("title").isJsonNull()) {
+                return cell.get("title").getAsString().trim();
+            }
+        } catch (Throwable ignored) {
+            // Ignore malformed item.
+        }
+        return "";
+    }
+
+    private void cancelRecSuggest() {
+        if (pendingRecRunnable != null) {
+            recHandler.removeCallbacks(pendingRecRunnable);
+            pendingRecRunnable = null;
+        }
+        OkGo.getInstance().cancelTag("rec_suggest");
+        OkGo.cancelTag(OkGoHelper.getSearchClient(), "rec_suggest");
     }
 
     private void initData() {
@@ -773,11 +840,13 @@ public class SearchActivity extends BaseActivity {
     }
 
     private void cancel() {
+        cancelRecSuggest();
         searchController.cancel();
     }
 
     @Override
     protected void onDestroy() {
+        cancelRecSuggest();
         searchController.destroy();
         super.onDestroy();
         JsLoader.stopAll();
@@ -788,6 +857,7 @@ public class SearchActivity extends BaseActivity {
     public void onInputMsgEvent(InputMsgEvent inputMsgEvent) {
         etSearch.setFocusableInTouchMode(true);
         etSearch.requestFocus();
+        suppressRecOnce = true;
         etSearch.setText(inputMsgEvent.getText());
         search(inputMsgEvent.getText());
     }

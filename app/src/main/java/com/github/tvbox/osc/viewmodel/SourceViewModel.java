@@ -18,6 +18,7 @@ import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.MovieSort;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.event.RefreshEvent;
+import com.github.tvbox.osc.core.search.SearchResultCache;
 import com.github.tvbox.osc.core.source.FixUrlResolver;
 import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.DefaultConfig;
@@ -25,6 +26,7 @@ import com.github.tvbox.osc.util.FeatureFlags;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.MD5;
+import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.thunder.Thunder;
 import com.github.tvbox.osc.util.urlhttp.OkHttpUtil;
@@ -589,167 +591,142 @@ public class SourceViewModel extends ViewModel {
         }
     }
 
-    // searchContent
-    public void getSearch(String sourceKey, String wd, long requestId) {
-        if (PlaybackResourceGuard.isExclusive()) return;
-        SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
-        int type = sourceBean.getType();
-        if (type == 3) {
-            try {
-                Spider sp = ApiConfig.get().getCSP(sourceBean);
-                String search = sp.searchContent(wd, false);
-                if (!TextUtils.isEmpty(search)) {
-                    json(searchResult, search, sourceBean.getKey(), requestId);
-                } else {
-                    json(searchResult, "", sourceBean.getKey(), requestId);
-                }
-            } catch (Throwable th) {
-                th.printStackTrace();
-                json(searchResult, "", sourceBean.getKey(), requestId);
-            }
-        } else if (type == 0 || type == 1) {
-            OkGo.<String>get(sourceBean.getApi())
-                    .params("wd", wd)
-                    .params(type == 1 ? "ac" : null, type == 1 ? "detail" : null)
-                    .tag("search")
-                    .execute(new AbsCallback<String>() {
-                        @Override
-                        public String convertResponse(okhttp3.Response response) throws Throwable {
-                            if (response.body() != null) {
-                                return response.body().string();
-                            } else {
-                                throw new IllegalStateException("网络请求错误");
-                            }
-                        }
+    private static final SearchResultCache<AbsXml> SEARCH_CACHE = new SearchResultCache<>();
+    private static final int SEARCH_MAX_TRANSIENT_RETRIES = 1;
 
-                        @Override
-                        public void onSuccess(Response<String> response) {
-                            if (type == 0) {
-                                String xml = response.body();
-                                xml(searchResult, xml, sourceBean.getKey(), requestId);
-                            } else {
-                                String json = response.body();
-                                json(searchResult, json, sourceBean.getKey(), requestId);
-                            }
-                        }
+    public static void clearSearchCache() {
+        SEARCH_CACHE.clear();
+    }
 
-                        @Override
-                        public void onError(Response<String> response) {
-                            super.onError(response);
-                            // searchResult.postValue(null);
-                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null, requestId));
-                        }
-                    });
-        } else if (type == 4) {
-            OkGo.<String>get(sourceBean.getApi())
-                    .params("wd", wd)
-                    .params("ac", "detail")
-                    .params("quick", "false")
-                    .tag("search")
-                    .execute(new AbsCallback<String>() {
-                        @Override
-                        public String convertResponse(okhttp3.Response response) throws Throwable {
-                            if (response.body() != null) {
-                                return response.body().string();
-                            } else {
-                                throw new IllegalStateException("网络请求错误");
-                            }
-                        }
-
-                        @Override
-                        public void onSuccess(Response<String> response) {
-                            String json = response.body();
-                            json(searchResult, json, sourceBean.getKey(), requestId);
-                        }
-
-                        @Override
-                        public void onError(Response<String> response) {
-                            super.onError(response);
-                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null, requestId));
-                        }
-                    });
-        } else {
-            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, null, requestId));
-        }
+    public static boolean isSourceSearchUnsupported(String sourceKey) {
+        return SEARCH_CACHE.isUnsupported(sourceKey);
     }
 
     // searchContent
+    public void getSearch(String sourceKey, String wd, long requestId) {
+        executeSearch(sourceKey, wd, requestId, false);
+    }
+
+    // quickSearchContent
     public void getQuickSearch(String sourceKey, String wd, long requestId) {
-        if (PlaybackResourceGuard.isExclusive()) return;
-        SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
-        int type = sourceBean.getType();
+        executeSearch(sourceKey, wd, requestId, true);
+    }
+
+    private void executeSearch(final String sourceKey, final String wd, final long requestId, final boolean quick) {
+        final int eventType = quick ? RefreshEvent.TYPE_QUICK_SEARCH_RESULT : RefreshEvent.TYPE_SEARCH_RESULT;
+        final MutableLiveData<AbsXml> targetLive = quick ? quickSearchResult : searchResult;
+        if (PlaybackResourceGuard.isExclusive()) {
+            EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
+            return;
+        }
+        final SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
+        if (sourceBean == null) {
+            EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
+            return;
+        }
+        SearchResultCache.Lookup<AbsXml> cached = SEARCH_CACHE.get(sourceKey, wd);
+        if (cached.hit) {
+            EventBus.getDefault().post(new RefreshEvent(eventType, cached.value, requestId));
+            return;
+        }
+        final int type = sourceBean.getType();
         if (type == 3) {
             try {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
-                json(quickSearchResult, sp.searchContent(wd, true), sourceBean.getKey(), requestId);
+                String search = sp.searchContent(wd, quick);
+                if (SearchResultCache.isUnsupportedResponsePayload(search)) {
+                    SEARCH_CACHE.markUnsupported(sourceKey);
+                    EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
+                    return;
+                }
+                if (!TextUtils.isEmpty(search)) {
+                    AbsXml parsed = json(targetLive, search, sourceBean.getKey(), requestId);
+                    if (parsed != null && !SearchResultCache.isRateLimitedPayload(search)) {
+                        SEARCH_CACHE.put(sourceKey, wd, parsed);
+                    }
+                } else {
+                    EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
+                }
             } catch (Throwable th) {
                 th.printStackTrace();
-                json(quickSearchResult, "", sourceBean.getKey(), requestId);
+                EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
             }
-        } else if (type == 0 || type == 1) {
-            OkGo.<String>get(sourceBean.getApi())
-                    .params("wd", wd)
-                    .params(type == 1 ? "ac" : null, type == 1 ? "detail" : null)
-                    .tag("quick_search")
-                    .execute(new AbsCallback<String>() {
-                        @Override
-                        public String convertResponse(okhttp3.Response response) throws Throwable {
-                            if (response.body() != null) {
-                                return response.body().string();
-                            } else {
-                                throw new IllegalStateException("网络请求错误");
-                            }
-                        }
-
-                        @Override
-                        public void onSuccess(Response<String> response) {
-                            if (type == 0) {
-                                String xml = response.body();
-                                xml(quickSearchResult, xml, sourceBean.getKey(), requestId);
-                            } else {
-                                String json = response.body();
-                                json(quickSearchResult, json, sourceBean.getKey(), requestId);
-                            }
-                        }
-
-                        @Override
-                        public void onError(Response<String> response) {
-                            super.onError(response);
-                            // quickSearchResult.postValue(null);
-                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null, requestId));
-                        }
-                    });
-        } else if (type == 4) {
-            OkGo.<String>get(sourceBean.getApi())
-                    .params("wd", wd)
-                    .params("ac", "detail")
-                    .params("quick", "true")
-                    .tag("quick_search")
-                    .execute(new AbsCallback<String>() {
-                        @Override
-                        public String convertResponse(okhttp3.Response response) throws Throwable {
-                            if (response.body() != null) {
-                                return response.body().string();
-                            } else {
-                                throw new IllegalStateException("网络请求错误");
-                            }
-                        }
-
-                        @Override
-                        public void onSuccess(Response<String> response) {
-                            String json = response.body();
-                            json(quickSearchResult, json, sourceBean.getKey(), requestId);
-                        }
-
-                        @Override
-                        public void onError(Response<String> response) {
-                            super.onError(response);
-                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null, requestId));
-                        }
-                    });
+        } else if (type == 0 || type == 1 || type == 4) {
+            executeHttpSearch(sourceBean, wd, requestId, quick, 0);
         } else {
-            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, null, requestId));
+            EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
         }
+    }
+
+    private void executeHttpSearch(final SourceBean sourceBean, final String wd, final long requestId,
+                                   final boolean quick, final int attempt) {
+        final int eventType = quick ? RefreshEvent.TYPE_QUICK_SEARCH_RESULT : RefreshEvent.TYPE_SEARCH_RESULT;
+        final MutableLiveData<AbsXml> targetLive = quick ? quickSearchResult : searchResult;
+        final String tag = quick ? "quick_search" : "search";
+        final int type = sourceBean.getType();
+
+        com.lzy.okgo.request.GetRequest<String> request = OkGo.<String>get(sourceBean.getApi())
+                .client(OkGoHelper.getSearchClient())
+                .retryCount(0)
+                .params("wd", wd)
+                .tag(tag);
+        if (type == 1) {
+            request.params("ac", "detail");
+        } else if (type == 4) {
+            request.params("ac", "detail")
+                    .params("quick", quick ? "true" : "false");
+        }
+        request.execute(new AbsCallback<String>() {
+            @Override
+            public String convertResponse(okhttp3.Response response) throws Throwable {
+                int code = response.code();
+                if (code == 404 || code == 410) {
+                    SEARCH_CACHE.markUnsupported(sourceBean.getKey());
+                    throw new IllegalStateException("HTTP " + code);
+                }
+                if (code >= 400) {
+                    throw new IllegalStateException("HTTP " + code);
+                }
+                if (response.body() != null) {
+                    return response.body().string();
+                }
+                throw new IllegalStateException("网络请求错误");
+            }
+
+            @Override
+            public void onSuccess(Response<String> response) {
+                String body = response.body();
+                if (SearchResultCache.isUnsupportedResponsePayload(body)) {
+                    SEARCH_CACHE.markUnsupported(sourceBean.getKey());
+                    EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
+                    return;
+                }
+                if (SearchResultCache.isRateLimitedPayload(body)) {
+                    EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
+                    return;
+                }
+                AbsXml parsed = type == 0
+                        ? xml(targetLive, body, sourceBean.getKey(), requestId)
+                        : json(targetLive, body, sourceBean.getKey(), requestId);
+                if (parsed != null) {
+                    SEARCH_CACHE.put(sourceBean.getKey(), wd, parsed);
+                }
+            }
+
+            @Override
+            public void onError(Response<String> response) {
+                super.onError(response);
+                okhttp3.Call rawCall = response == null ? null : response.getRawCall();
+                Throwable err = response == null ? null : response.getException();
+                boolean canceled = rawCall != null && rawCall.isCanceled();
+                boolean transientIo = err instanceof java.io.IOException && !canceled;
+                if (transientIo && attempt < SEARCH_MAX_TRANSIENT_RETRIES && !PlaybackResourceGuard.isExclusive()) {
+                    executeHttpSearch(sourceBean, wd, requestId, quick, attempt + 1);
+                    return;
+                }
+                EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
+            }
+        });
     }
 
     // playerContent

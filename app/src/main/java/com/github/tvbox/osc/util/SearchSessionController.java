@@ -13,6 +13,7 @@ import com.github.tvbox.osc.core.player.BackgroundTaskGate;
 import com.github.tvbox.osc.core.search.SearchAggregator;
 import com.github.tvbox.osc.core.search.TitleNormalizer;
 import com.github.tvbox.osc.core.source.EarlyReturnSearchCoordinator;
+import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -23,8 +24,10 @@ import com.lzy.okgo.model.Response;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -58,6 +61,8 @@ public final class SearchSessionController {
         @Override public String typeName(Movie.Video item) { return item.type; }
         @Override public String note(Movie.Video item) { return item.note; }
         @Override public int year(Movie.Video item) { return item.year; }
+        @Override public String actor(Movie.Video item) { return item.actor; }
+        @Override public String director(Movie.Video item) { return item.director; }
     };
 
     private final String okGoSearchTag;
@@ -69,8 +74,11 @@ public final class SearchSessionController {
     private EarlyReturnSearchCoordinator earlyCoordinator;
     private SearchAggregator<Movie.Video> aggregator;
     private final List<Movie.Video> pendingFlatBatch = new ArrayList<>();
+    private final Set<String> seenFlatKeys = new HashSet<>();
     private Runnable earlyFlushRunnable;
     private ResultListener activeListener;
+    private String activeQuery = "";
+    private boolean allowPersonMatch = true;
     private boolean deduplicateMode = false;
     private boolean deliveredAny = false;
     private String excludeSourceKey;
@@ -100,16 +108,22 @@ public final class SearchSessionController {
                                                     Map<String, String> checkedSources,
                                                     boolean quickSearchOnly,
                                                     String query) {
-        ArrayList<String> candidates = new ArrayList<>();
+        ArrayList<String> allCandidates = new ArrayList<>();
+        ArrayList<String> supportedCandidates = new ArrayList<>();
         if (orderedSources != null) {
             for (SourceBean bean : orderedSources) {
                 if (bean == null || !bean.isSearchable()) continue;
                 if (quickSearchOnly && !bean.isQuickSearch()) continue;
                 if (checkedSources != null && !checkedSources.containsKey(bean.getKey())) continue;
-                candidates.add(bean.getKey());
+                String key = bean.getKey();
+                allCandidates.add(key);
+                if (!SourceViewModel.isSourceSearchUnsupported(key)) {
+                    supportedCandidates.add(key);
+                }
             }
         }
-        return SourceHealthManager.selectHealthyOrFallback(candidates, query);
+        List<String> selected = supportedCandidates.isEmpty() ? allCandidates : supportedCandidates;
+        return SourceHealthManager.rankSources(selected, query);
     }
 
     /**
@@ -119,19 +133,29 @@ public final class SearchSessionController {
     public long start(final String query, final List<String> siteKeys, boolean deduplicate,
                       String excludeSourceKey, String excludeVodId,
                       final SourceDispatcher dispatcher, final ResultListener listener) {
+        return start(query, siteKeys, deduplicate, true, excludeSourceKey, excludeVodId, dispatcher, listener);
+    }
+
+    public long start(final String query, final List<String> siteKeys, boolean deduplicate,
+                      boolean allowPersonMatch, String excludeSourceKey, String excludeVodId,
+                      final SourceDispatcher dispatcher, final ResultListener listener) {
         cancel();
         if (siteKeys == null || siteKeys.isEmpty() || !gate.begin()) {
             return 0L;
         }
         final long requestId = gate.token();
+        this.activeQuery = query == null ? "" : query;
+        this.allowPersonMatch = allowPersonMatch;
         this.deduplicateMode = deduplicate;
         this.excludeSourceKey = excludeSourceKey;
         this.excludeVodId = excludeVodId;
         this.activeListener = listener;
         this.deliveredAny = false;
         this.pendingFlatBatch.clear();
+        this.seenFlatKeys.clear();
         this.aggregator = deduplicate
-                ? new SearchAggregator<>(query, VIDEO_ADAPTER, SourceHealthManager::score, M3u8AdRuleSet.getActive(), true)
+                ? new SearchAggregator<>(this.activeQuery, VIDEO_ADAPTER, SourceHealthManager::score,
+                M3u8AdRuleSet.getActive(), true, allowPersonMatch)
                 : null;
         this.earlyCoordinator = new EarlyReturnSearchCoordinator(siteKeys.size());
         this.remainingSources.set(siteKeys.size());
@@ -143,6 +167,11 @@ public final class SearchSessionController {
                     dispatcher.dispatch(key, query, requestId);
                 } catch (Exception ignored) {
                     SourceHealthManager.recordFailure(key, query);
+                    mainHandler.post(() -> {
+                        if (gate.accepts(requestId)) {
+                            onSourceResult(null);
+                        }
+                    });
                 }
             });
             if (!submitted) {
@@ -154,7 +183,8 @@ public final class SearchSessionController {
 
     public void onSourceResult(AbsXml absXml) {
         ResultListener listener = this.activeListener;
-        List<Movie.Video> validItems = filterValidVideos(absXml, excludeSourceKey, excludeVodId);
+        List<Movie.Video> validItems = filterValidVideos(
+                absXml, activeQuery, allowPersonMatch, excludeSourceKey, excludeVodId);
         if (!validItems.isEmpty() && listener != null) {
             listener.onValidSourceItems(validItems);
         }
@@ -167,7 +197,16 @@ public final class SearchSessionController {
                 }
             }
         } else {
-            newForFeed.addAll(validItems);
+            for (Movie.Video video : validItems) {
+                String dedupKey = (video.sourceKey == null ? "" : video.sourceKey)
+                        + "\u0000" + (video.id == null ? "" : video.id);
+                if (seenFlatKeys.add(dedupKey)) {
+                    newForFeed.add(video);
+                }
+            }
+            if (newForFeed.size() > 1) {
+                sortFlatByRelevanceAndHealth(newForFeed);
+            }
         }
 
         boolean alreadyFlushed = earlyCoordinator == null || earlyCoordinator.isEarlyFlushed();
@@ -265,10 +304,12 @@ public final class SearchSessionController {
         clearEarlyFlushTimer();
         earlyCoordinator = null;
         pendingFlatBatch.clear();
+        seenFlatKeys.clear();
         activeListener = null;
         gate.cancel();
         if (!TextUtils.isEmpty(okGoSearchTag)) {
             OkGo.getInstance().cancelTag(okGoSearchTag);
+            OkGo.cancelTag(OkGoHelper.getSearchClient(), okGoSearchTag);
         }
         OkGo.getInstance().cancelTag("fenci");
     }
@@ -278,7 +319,8 @@ public final class SearchSessionController {
         cancel();
     }
 
-    public static List<Movie.Video> filterValidVideos(AbsXml absXml, String excludeSourceKey, String excludeVodId) {
+    public static List<Movie.Video> filterValidVideos(AbsXml absXml, String query, boolean allowPersonMatch,
+                                                      String excludeSourceKey, String excludeVodId) {
         List<Movie.Video> valid = new ArrayList<>();
         if (absXml == null || absXml.movie == null || absXml.movie.videoList == null) {
             return valid;
@@ -292,6 +334,9 @@ public final class SearchSessionController {
             }
             if (TitleNormalizer.isAdultContent(video.type, video.name)) continue;
             if (adRules.isExcludedRecord(video.sourceKey, null, video.id)) continue;
+            if (!TitleNormalizer.matchesSearchQuery(query, video.name, video.actor, video.director, allowPersonMatch)) {
+                continue;
+            }
             valid.add(video);
         }
         return valid;
@@ -311,16 +356,25 @@ public final class SearchSessionController {
             if (pendingFlatBatch.isEmpty()) return;
             batch = new ArrayList<>(pendingFlatBatch);
             pendingFlatBatch.clear();
-            Collections.sort(batch, new Comparator<Movie.Video>() {
-                @Override
-                public int compare(Movie.Video a, Movie.Video b) {
-                    return Double.compare(
-                            SourceHealthManager.score(b == null ? null : b.sourceKey),
-                            SourceHealthManager.score(a == null ? null : a.sourceKey));
-                }
-            });
+            sortFlatByRelevanceAndHealth(batch);
         }
         deliverInitialBatch(batch, listener);
+    }
+
+    private void sortFlatByRelevanceAndHealth(List<Movie.Video> list) {
+        final String querySnapshot = activeQuery;
+        Collections.sort(list, new Comparator<Movie.Video>() {
+            @Override
+            public int compare(Movie.Video a, Movie.Video b) {
+                double scoreA = a == null ? -1.0d : (TitleNormalizer.titleRelevanceScore(
+                        querySnapshot, a.name, a.note, a.actor, a.director)
+                        + SourceHealthManager.score(a.sourceKey));
+                double scoreB = b == null ? -1.0d : (TitleNormalizer.titleRelevanceScore(
+                        querySnapshot, b.name, b.note, b.actor, b.director)
+                        + SourceHealthManager.score(b.sourceKey));
+                return Double.compare(scoreB, scoreA);
+            }
+        });
     }
 
     private void deliverInitialBatch(List<Movie.Video> batch, ResultListener listener) {

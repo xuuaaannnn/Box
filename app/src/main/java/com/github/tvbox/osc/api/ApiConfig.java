@@ -952,6 +952,7 @@ public class ApiConfig {
         jarLoader.clear();
         pyLoader.clear();
         jsLoader.clear();
+        com.github.tvbox.osc.viewmodel.SourceViewModel.clearSearchCache();
     }
     String miTV(String url) {
         if (url.startsWith("p") || url.startsWith("mitv")) {

@@ -42,11 +42,14 @@ public class OkGoHelper {
     public static final long DEFAULT_MILLISECONDS = 10000;      //默认的超时时间
     private static final int MAX_REQUESTS = 24;
     private static final int MAX_REQUESTS_PER_HOST = 6;
+    private static final int SEARCH_MAX_REQUESTS = 32;
+    private static final int SEARCH_MAX_REQUESTS_PER_HOST = 6;
     private static final int SPIDER_MAX_REQUESTS = 6;
     private static final int SPIDER_MAX_REQUESTS_PER_HOST = 3;
     private static final int MAX_IDLE_CONNECTIONS = 8;
 
     private static final Dispatcher sharedDispatcher = createDispatcher();
+    private static final Dispatcher searchDispatcher = createSearchDispatcher();
     // Playback transport is isolated from aggregate-search/API work. Keep DNS/TLS/connection-pool
     // sharing, but never let a search backlog starve media reads.
     private static final Dispatcher playbackDispatcher = createDispatcher();
@@ -160,14 +163,40 @@ public class OkGoHelper {
     static OkHttpClient defaultClient = null;
     static OkHttpClient noRedirectClient = null;
     private static volatile OkHttpClient m3u8ProxyClient = null;
+    private static volatile OkHttpClient searchClient = null;
     /** m3u8 分片代理分段超时：避免 2s 全调用超时误杀高码率 1080p/4K 切片，同时保持快速断连。 */
     private static final long M3U8_PROXY_CONNECT_TIMEOUT_MS = 3000;
     private static final long M3U8_PROXY_READ_TIMEOUT_MS = 6000;
     private static final long M3U8_PROXY_WRITE_TIMEOUT_MS = 4000;
     private static final long M3U8_PROXY_CALL_TIMEOUT_MS = 12000;
+    /** 聚合搜索专用紧凑超时：防止慢/死源拖垮并发槽位并配合可控单次重试提升稳定性。 */
+    private static final long SEARCH_CONNECT_TIMEOUT_MS = 4000;
+    private static final long SEARCH_READ_TIMEOUT_MS = 6000;
+    private static final long SEARCH_WRITE_TIMEOUT_MS = 4000;
+    private static final long SEARCH_CALL_TIMEOUT_MS = 8000;
 
     public static OkHttpClient getDefaultClient() {
         return defaultClient;
+    }
+
+    public static OkHttpClient getSearchClient() {
+        OkHttpClient client = searchClient;
+        if (client == null) {
+            OkHttpClient built = newSharedBuilder()
+                    .dispatcher(searchDispatcher)
+                    .connectTimeout(SEARCH_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .readTimeout(SEARCH_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .writeTimeout(SEARCH_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .callTimeout(SEARCH_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .build();
+            synchronized (OkGoHelper.class) {
+                client = searchClient;
+                if (client == null) {
+                    searchClient = client = built;
+                }
+            }
+        }
+        return client;
     }
 
     /**
@@ -258,6 +287,13 @@ public class OkGoHelper {
         Dispatcher dispatcher = new Dispatcher();
         dispatcher.setMaxRequests(MAX_REQUESTS);
         dispatcher.setMaxRequestsPerHost(MAX_REQUESTS_PER_HOST);
+        return dispatcher;
+    }
+
+    private static Dispatcher createSearchDispatcher() {
+        Dispatcher dispatcher = new Dispatcher();
+        dispatcher.setMaxRequests(SEARCH_MAX_REQUESTS);
+        dispatcher.setMaxRequestsPerHost(SEARCH_MAX_REQUESTS_PER_HOST);
         return dispatcher;
     }
 

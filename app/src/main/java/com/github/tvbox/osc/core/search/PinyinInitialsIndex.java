@@ -79,7 +79,9 @@ public final class PinyinInitialsIndex {
     }
 
     /**
-     * Suggests matching Chinese titles ranked by: exact initials match -> prefix match -> substring match.
+     * Suggests matching Chinese titles ranked by:
+     * exact initials match -> prefix match -> subtitle/segment-boundary match.
+     * Avoids mid-word substring pollution (e.g. "破产姐妹第四季" matching "jmds" across "姐妹第四").
      */
     public List<String> suggest(String rawQuery, int limit) {
         if (limit <= 0 || !isAsciiInitialsQuery(rawQuery)) return new ArrayList<>();
@@ -88,15 +90,15 @@ public final class PinyinInitialsIndex {
 
         List<String> exact = new ArrayList<>();
         List<String> prefix = new ArrayList<>();
-        List<String> contains = new ArrayList<>();
+        List<String> boundary = new ArrayList<>();
 
         for (Entry e : entries) {
             if (e.primary.equals(query) || matchesVariantsExact(e.variants, query)) {
                 exact.add(e.title);
             } else if (e.primary.startsWith(query) || matchesVariantsPrefix(e.variants, query)) {
                 if (prefix.size() < limit * 2) prefix.add(e.title);
-            } else if (query.length() >= 2 && (e.primary.contains(query) || matchesVariantsContains(e.variants, query))) {
-                if (contains.size() < limit * 2) contains.add(e.title);
+            } else if (query.length() >= 2 && matchesAtBoundary(e, query)) {
+                if (boundary.size() < limit * 2) boundary.add(e.title);
             }
             if (exact.size() >= limit) break;
         }
@@ -104,8 +106,47 @@ public final class PinyinInitialsIndex {
         Set<String> out = new LinkedHashSet<>();
         addUpTo(out, exact, limit);
         addUpTo(out, prefix, limit);
-        addUpTo(out, contains, limit);
+        addUpTo(out, boundary, limit);
         return new ArrayList<>(out);
+    }
+
+    /**
+     * Merges online smart-box suggestions (higher freshness & coverage) ahead of deduplicated
+     * offline Pinyin suggestions, stripping any inline HTML highlight tags (e.g. {@code <hl>}).
+     */
+    public static List<String> mergeSuggestions(List<String> online, List<String> offline, int limit) {
+        if (limit <= 0) return new ArrayList<>();
+        Set<String> merged = new LinkedHashSet<>();
+        addCleanUpTo(merged, online, limit);
+        addCleanUpTo(merged, offline, limit);
+        return new ArrayList<>(merged);
+    }
+
+    private static void addCleanUpTo(Set<String> out, List<String> src, int limit) {
+        if (src == null) return;
+        for (String raw : src) {
+            if (out.size() >= limit) return;
+            if (raw == null) continue;
+            String clean = stripHighlightTags(raw).trim();
+            if (clean.length() > 0) out.add(clean);
+        }
+    }
+
+    private static String stripHighlightTags(String s) {
+        if (s.indexOf('<') < 0) return s;
+        StringBuilder sb = new StringBuilder(s.length());
+        boolean inTag = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '<') {
+                inTag = true;
+            } else if (c == '>') {
+                inTag = false;
+            } else if (!inTag) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     private static void addUpTo(Set<String> out, List<String> src, int limit) {
@@ -145,12 +186,17 @@ public final class PinyinInitialsIndex {
         return true;
     }
 
-    private static boolean matchesVariantsContains(String variants, String query) {
-        if (variants == null || variants.length() == 0) return false;
-        String[] slots = variants.split("\\|");
+    private static boolean matchesAtBoundary(Entry entry, String query) {
+        int idx = entry.primary.indexOf(query, 1);
+        while (idx > 0) {
+            if (isInitialBoundary(entry.title, idx)) return true;
+            idx = entry.primary.indexOf(query, idx + 1);
+        }
+        if (entry.variants == null || entry.variants.length() == 0) return false;
+        String[] slots = entry.variants.split("\\|");
         int maxStart = slots.length - query.length();
-        if (maxStart < 0) return false;
-        for (int start = 0; start <= maxStart; start++) {
+        for (int start = 1; start <= maxStart; start++) {
+            if (!isInitialBoundary(entry.title, start)) continue;
             boolean ok = true;
             for (int i = 0; i < query.length(); i++) {
                 if (slots[start + i].indexOf(query.charAt(i)) < 0) {
@@ -161,5 +207,40 @@ public final class PinyinInitialsIndex {
             if (ok) return true;
         }
         return false;
+    }
+
+    /**
+     * Checks whether the {@code initialIndex}-th indexed character in {@code title} starts right
+     * after a subtitle/word separator (e.g. {@code :}, {@code ：}, {@code ·}, space, {@code -}).
+     */
+    private static boolean isInitialBoundary(String title, int initialIndex) {
+        if (title == null || initialIndex <= 0) return false;
+        int counted = 0;
+        boolean sawSeparator = false;
+        for (int i = 0; i < title.length(); i++) {
+            char c = title.charAt(i);
+            if (isIndexedTitleChar(c)) {
+                if (counted == initialIndex) {
+                    return sawSeparator;
+                }
+                counted++;
+                sawSeparator = false;
+            } else if (isTitleSeparator(c)) {
+                sawSeparator = true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isIndexedTitleChar(char c) {
+        return (c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || (c >= '\u4E00' && c <= '\u9FFF');
+    }
+
+    private static boolean isTitleSeparator(char c) {
+        return c == ':' || c == '：' || c == ' ' || c == '·' || c == '-' || c == '—'
+                || c == '/' || c == '《' || c == '(' || c == '（' || c == '[' || c == '【';
     }
 }

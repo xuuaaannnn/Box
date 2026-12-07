@@ -947,7 +947,7 @@ public class DetailActivity extends BaseActivity {
 
         List<String> siteKey = SearchSessionController.selectHealthySources(
                 searchRequestList, mCheckSources, true, title);
-        return quickSearchController.start(title, siteKey, false, sourceKey, vodId,
+        return quickSearchController.start(title, siteKey, false, false, sourceKey, vodId,
                 (key, query, requestId) -> sourceViewModel.getQuickSearch(key, query, requestId),
                 new SearchSessionController.ResultListener() {
                     @Override
