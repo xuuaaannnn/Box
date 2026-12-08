@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="@color/color_000000_60" />
-    <corners android:radius="@dimen/vs_5" />
+    <solid android:color="@color/cinema_badge_bg" />
+    <stroke
+        android:width="0.8mm"
+        android:color="@color/cinema_pill_stroke" />
+    <corners android:radius="@dimen/vs_6" />
 </shape>

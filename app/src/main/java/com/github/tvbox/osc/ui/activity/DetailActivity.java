@@ -13,6 +13,7 @@ import android.graphics.Paint;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.Html;
 import android.text.TextUtils;
 import android.util.Rational;
@@ -59,6 +60,7 @@ import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.FeatureFlags;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.ImgUtil;
+import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SearchSessionController;
 import com.github.tvbox.osc.util.SubtitleHelper;
@@ -94,6 +96,7 @@ public class DetailActivity extends BaseActivity {
     private View llPlayerFragmentContainerBlock;
     private View llPlayerPlace;
     private PlayFragment playFragment = null;
+    private ImageView ivBackdrop;
     private ImageView ivThumb;
     private TextView tvName;
     private TextView tvYear;
@@ -235,6 +238,7 @@ public class DetailActivity extends BaseActivity {
         llPlayerPlace = findViewById(R.id.previewPlayerPlace);
         llPlayerFragmentContainer = findViewById(R.id.previewPlayer);
         llPlayerFragmentContainerBlock = findViewById(R.id.previewPlayerBlock);
+        ivBackdrop = findViewById(R.id.ivBackdrop);
         ivThumb = findViewById(R.id.ivThumb);
         llPlayerPlace.setVisibility(showPreview ? View.VISIBLE : View.GONE);
         ivThumb.setVisibility(!showPreview ? View.VISIBLE : View.GONE);
@@ -253,6 +257,24 @@ public class DetailActivity extends BaseActivity {
         tvPush = findViewById(R.id.tvPush);
         tvCollect = findViewById(R.id.tvCollect);
         tvQuickSearch = findViewById(R.id.tvQuickSearch);
+        View.OnFocusChangeListener actionFocusListener = new View.OnFocusChangeListener() {
+            private long lastFocusAt = 0L;
+
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                long now = SystemClock.elapsedRealtime();
+                TvFocusAnimator.animatePillFocus(v, hasFocus, lastFocusAt);
+                if (hasFocus) {
+                    lastFocusAt = now;
+                }
+            }
+        };
+        tvPlay.setOnFocusChangeListener(actionFocusListener);
+        tvQuickSearch.setOnFocusChangeListener(actionFocusListener);
+        tvSort.setOnFocusChangeListener(actionFocusListener);
+        tvPush.setOnFocusChangeListener(actionFocusListener);
+        tvDesc.setOnFocusChangeListener(actionFocusListener);
+        tvCollect.setOnFocusChangeListener(actionFocusListener);
         tvPlayUrl = findViewById(R.id.tvPlayUrl);
         mEmptyPlayList = findViewById(R.id.mEmptyPlaylist);
         mGridView = findViewById(R.id.mGridView);
@@ -692,8 +714,12 @@ public class DetailActivity extends BaseActivity {
                     if (!TextUtils.isEmpty(mVideo.pic)) {
                         // takagen99 : Use Glide instead : Rounding Radius is in pixel
                         ImgUtil.loadDetail(mVideo.pic, ivThumb, 14);
+                        ImgUtil.loadBackdrop(mVideo.pic, ivBackdrop);
                     } else {
                         ivThumb.setImageResource(R.drawable.img_loading_placeholder);
+                        if (ivBackdrop != null) {
+                            ivBackdrop.setImageDrawable(null);
+                        }
                     }
 
                     if (vodInfo.seriesMap != null && vodInfo.seriesMap.size() > 0) {
@@ -779,7 +805,7 @@ public class DetailActivity extends BaseActivity {
         if (label.length() > 0) {
             label = label + ": ";
         }
-        return label + "<font color=\"#FFFFFF\">" + content + "</font>";
+        return label + "<font color=\"#F5F7FA\">" + content + "</font>";
     }
 
     private void initData() {

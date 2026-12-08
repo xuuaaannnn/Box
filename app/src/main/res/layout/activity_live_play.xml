@@ -115,7 +115,7 @@
             android:layout_width="1dp"
             android:layout_height="match_parent"
             android:layout_margin="1dp"
-            android:background="@color/color_3D3D3D" />
+            android:background="@color/cinema_divider" />
 
         <com.owen.tvrecyclerview.widget.TvRecyclerView
             android:id="@+id/mChannelGridView"
@@ -134,7 +134,7 @@
             android:layout_width="1dp"
             android:layout_height="match_parent"
             android:layout_margin="1dp"
-            android:background="@color/color_3D3D3D" />
+            android:background="@color/cinema_divider" />
 
         <LinearLayout
             android:id="@+id/mDivRight"
@@ -269,7 +269,7 @@
             android:layout_width="1dp"
             android:layout_height="match_parent"
             android:layout_margin="1dp"
-            android:background="@color/color_3D3D3D" />
+            android:background="@color/cinema_divider" />
 
         <com.owen.tvrecyclerview.widget.TvRecyclerView
             android:id="@+id/mSettingGroupView"
@@ -326,14 +326,14 @@
 
                 <View
                     android:id="@+id/redLine"
-                    android:layout_width="@dimen/vs_6"
+                    android:layout_width="@dimen/vs_4"
                     android:layout_height="match_parent"
                     android:layout_gravity="center"
                     android:layout_marginStart="@dimen/vs_20"
                     android:layout_marginLeft="@dimen/vs_20"
                     android:layout_marginTop="@dimen/vs_5"
                     android:layout_marginBottom="@dimen/vs_5"
-                    android:background="?attr/color_theme" />
+                    android:background="@color/cinema_focus_white" />
 
                 <TextView
                     android:id="@+id/tv_current_program_time"
@@ -529,7 +529,7 @@
                     android:shadowRadius="3"
                     android:singleLine="true"
                     android:text="00:00 - 23:59"
-                    android:textColor="@color/color_FFFFFF"
+                    android:textColor="@color/cinema_text_secondary"
                     android:textSize="@dimen/ts_20"
                     android:textStyle="normal"
                     android:visibility="visible" />
@@ -552,7 +552,7 @@
                     android:shadowRadius="3"
                     android:singleLine="true"
                     android:text="No information"
-                    android:textColor="@color/color_FFFFFF"
+                    android:textColor="@color/cinema_text_secondary"
                     android:textSize="@dimen/ts_20"
                     android:textStyle="normal" />
             </LinearLayout>
@@ -596,8 +596,8 @@
                     android:focusable="true"
                     android:focusableInTouchMode="false"
                     android:max="1000"
-                    android:maxHeight="@dimen/vs_2"
-                    android:minHeight="@dimen/vs_2"
+                    android:maxHeight="@dimen/vs_4"
+                    android:minHeight="@dimen/vs_4"
                     android:padding="@dimen/vs_1"
                     android:paddingStart="@dimen/vs_0"
                     android:paddingEnd="@dimen/vs_0"

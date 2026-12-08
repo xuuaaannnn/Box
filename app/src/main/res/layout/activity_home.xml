@@ -1,16 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 首页顶部栏 -->
+<!-- Apple TV / Infuse minimalist Home shell -->
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:clipChildren="false"
+    android:clipToPadding="false">
 
     <LinearLayout
         android:id="@+id/topLayout"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/vs_50"
+        android:layout_height="@dimen/vs_55"
         android:layout_marginTop="@dimen/vs_20"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingLeft="@dimen/vs_50"
@@ -19,73 +23,62 @@
         app:layout_constraintRight_toRightOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <View
-            android:layout_width="@dimen/vs_5"
-            android:layout_height="match_parent"
-            android:layout_gravity="center"
-            android:layout_marginTop="@dimen/vs_8"
-            android:layout_marginEnd="@dimen/vs_12"
-            android:layout_marginRight="@dimen/vs_12"
-            android:layout_marginBottom="@dimen/vs_8"
-            android:background="?attr/color_theme" />
-
         <TextView
             android:id="@+id/tvName"
-            android:layout_width="@dimen/vs_0"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/vs_45"
+            android:background="@drawable/shape_toplayout_tvname"
             android:clickable="true"
             android:ellipsize="marquee"
             android:focusable="true"
             android:focusableInTouchMode="false"
+            android:fontFamily="sans-serif-medium"
             android:gravity="left|center_vertical"
-            android:nextFocusRight="@id/tvWifi"
+            android:maxWidth="@dimen/vs_480"
             android:nextFocusDown="@id/mGridViewCategory"
+            android:nextFocusRight="@id/tvWifi"
+            android:paddingLeft="@dimen/vs_14"
+            android:paddingRight="@dimen/vs_14"
             android:singleLine="true"
             android:text="@string/app_name"
             android:textAlignment="gravity"
             android:textColor="@color/font_home_selector"
-            android:background="@drawable/shape_toplayout_tvname"
-            android:textSize="@dimen/ts_30"
+            android:textSize="@dimen/ts_26"
             android:textStyle="bold" />
+
+        <Space
+            android:layout_width="@dimen/vs_0"
+            android:layout_height="@dimen/vs_1"
+            android:layout_weight="1" />
 
         <ImageView
             android:id="@+id/tvWifi"
-            android:layout_width="@dimen/vs_50"
-            android:layout_height="@dimen/vs_50"
-            android:layout_marginStart="@dimen/vs_15"
-            android:layout_marginLeft="@dimen/vs_15"
-            android:layout_marginEnd="@dimen/vs_15"
-            android:layout_marginRight="@dimen/vs_15"
+            android:layout_width="@dimen/vs_45"
+            android:layout_height="@dimen/vs_45"
+            android:layout_marginEnd="@dimen/vs_12"
             android:background="@drawable/button_dialog_vod"
             android:clickable="true"
             android:focusable="true"
             android:nextFocusLeft="@id/tvName"
-            android:padding="@dimen/vs_5"
+            android:padding="@dimen/vs_8"
             android:src="@drawable/hm_wifi_no" />
 
         <ImageView
             android:id="@+id/tvFind"
-            android:layout_width="@dimen/vs_50"
-            android:layout_height="@dimen/vs_50"
-            android:layout_marginStart="@dimen/vs_15"
-            android:layout_marginLeft="@dimen/vs_15"
-            android:layout_marginEnd="@dimen/vs_15"
-            android:layout_marginRight="@dimen/vs_15"
+            android:layout_width="@dimen/vs_45"
+            android:layout_height="@dimen/vs_45"
+            android:layout_marginEnd="@dimen/vs_12"
             android:background="@drawable/button_dialog_vod"
             android:clickable="true"
             android:focusable="true"
-            android:padding="@dimen/vs_5"
+            android:padding="@dimen/vs_8"
             android:src="@drawable/hm_search" />
 
         <ImageView
             android:id="@+id/tvStyle"
-            android:layout_width="@dimen/vs_50"
-            android:layout_height="@dimen/vs_50"
-            android:layout_marginStart="@dimen/vs_15"
-            android:layout_marginLeft="@dimen/vs_15"
-            android:layout_marginEnd="@dimen/vs_15"
-            android:layout_marginRight="@dimen/vs_15"
+            android:layout_width="@dimen/vs_45"
+            android:layout_height="@dimen/vs_45"
+            android:layout_marginEnd="@dimen/vs_12"
             android:background="@drawable/button_dialog_vod"
             android:clickable="true"
             android:focusable="true"
@@ -94,47 +87,39 @@
 
         <ImageView
             android:id="@+id/tvDrawer"
-            android:layout_width="@dimen/vs_50"
-            android:layout_height="@dimen/vs_50"
-            android:layout_marginStart="@dimen/vs_15"
-            android:layout_marginLeft="@dimen/vs_15"
-            android:layout_marginEnd="@dimen/vs_15"
-            android:layout_marginRight="@dimen/vs_15"
+            android:layout_width="@dimen/vs_45"
+            android:layout_height="@dimen/vs_45"
+            android:layout_marginEnd="@dimen/vs_12"
             android:background="@drawable/button_dialog_vod"
             android:clickable="true"
             android:focusable="true"
-            android:padding="@dimen/vs_5"
+            android:padding="@dimen/vs_8"
             android:src="@drawable/hm_drawer" />
 
         <ImageView
             android:id="@+id/tvMenu"
-            android:layout_width="@dimen/vs_50"
-            android:layout_height="@dimen/vs_50"
-            android:layout_marginStart="@dimen/vs_15"
-            android:layout_marginLeft="@dimen/vs_15"
-            android:layout_marginEnd="@dimen/vs_15"
-            android:layout_marginRight="@dimen/vs_15"
+            android:layout_width="@dimen/vs_45"
+            android:layout_height="@dimen/vs_45"
+            android:layout_marginEnd="@dimen/vs_20"
             android:background="@drawable/button_dialog_vod"
             android:clickable="true"
             android:focusable="true"
             android:nextFocusDown="@id/tvDrive"
-            android:padding="@dimen/vs_5"
+            android:padding="@dimen/vs_8"
             android:src="@drawable/hm_settings" />
 
         <TextView
             android:id="@+id/tvDate"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
-            android:layout_marginStart="@dimen/vs_15"
-            android:layout_marginLeft="@dimen/vs_15"
             android:focusable="false"
             android:focusableInTouchMode="false"
+            android:fontFamily="sans-serif-medium"
             android:gravity="right|center_vertical"
             android:textAlignment="gravity"
-            android:textColor="@android:color/white"
-            android:textSize="@dimen/ts_22"
-            android:textStyle="bold"
-            tools:text="DateTime" />
+            android:textColor="@color/cinema_text_secondary"
+            android:textSize="@dimen/ts_20"
+            tools:text="22:15" />
 
     </LinearLayout>
 
@@ -154,8 +139,10 @@
             android:id="@+id/mGridViewCategory"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/vs_10"
-            android:layout_marginBottom="@dimen/vs_10"
+            android:layout_marginTop="@dimen/vs_12"
+            android:layout_marginBottom="@dimen/vs_8"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:paddingLeft="@dimen/vs_50"
             android:paddingRight="@dimen/vs_50"
             app:tv_selectedItemIsCentered="true" />

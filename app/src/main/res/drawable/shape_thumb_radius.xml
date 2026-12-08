@@ -1,17 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- APP软件管理图标和略缩图单独圆角背景 -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
-        <shape>
-            <corners android:radius="14px" />
-            <stroke android:width="2mm" android:color="@color/color_FFFFFF" />
-            <solid android:color="?attr/color_theme_40" />
+        <shape android:shape="rectangle">
+            <corners android:radius="@dimen/vs_14" />
+            <stroke
+                android:width="2.5mm"
+                android:color="@color/cinema_focus_ring" />
+            <solid android:color="@color/cinema_surface_card" />
         </shape>
     </item>
-    <item android:state_focused="false">
-        <shape>
-            <corners android:radius="14px" />
-            <solid android:color="#36ffffff"/>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="@dimen/vs_14" />
+            <stroke
+                android:width="@dimen/vs_1"
+                android:color="@color/cinema_divider" />
+            <solid android:color="@color/cinema_surface_card" />
         </shape>
     </item>
 </selector>

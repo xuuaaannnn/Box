@@ -2,8 +2,8 @@ package com.github.tvbox.osc.ui.fragment;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
-import android.view.animation.BounceInterpolator;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
@@ -19,6 +19,7 @@ import com.github.tvbox.osc.ui.activity.*;
 import com.github.tvbox.osc.ui.adapter.HomeHotVodAdapter;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.github.tvbox.osc.util.UA;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -126,7 +127,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         tvHotListForGrid.setHasFixedSize(true);
         int spanCount = 5;
         tvHotListForGrid.setLayoutManager(new V7GridLayoutManager(this.mContext, spanCount));
-        String tvRate = Hawk.get(HawkConfig.HOME_REC, 0) == 2 ? "观看历史" : "豆瓣热播";
+        String tvRate = Hawk.get(HawkConfig.HOME_REC, 0) == 2 ? "观看历史" : "";
         homeHotVodAdapter = new HomeHotVodAdapter(null, tvRate);
         homeHotVodAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
             @Override
@@ -195,14 +196,18 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         
         // Grid View
         tvHotListForGrid.setOnItemListener(new TvRecyclerView.OnItemListener() {
+            private long lastFocusAt = 0L;
+
             @Override
             public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+                TvFocusAnimator.animateCardFocus(itemView, false, lastFocusAt);
             }
 
             @Override
             public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().scaleX(1.2f).scaleY(1.2f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+                long now = SystemClock.elapsedRealtime();
+                TvFocusAnimator.animateCardFocus(itemView, true, lastFocusAt);
+                lastFocusAt = now;
             }
 
             @Override
@@ -213,14 +218,18 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         tvHotListForGrid.setAdapter(homeHotVodAdapter);
         // Line View
         tvHotListForLine.setOnItemListener(new TvRecyclerView.OnItemListener() {
+            private long lastFocusAt = 0L;
+
             @Override
             public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+                TvFocusAnimator.animateCardFocus(itemView, false, lastFocusAt);
             }
 
             @Override
             public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().scaleX(1.2f).scaleY(1.2f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+                long now = SystemClock.elapsedRealtime();
+                TvFocusAnimator.animateCardFocus(itemView, true, lastFocusAt);
+                lastFocusAt = now;
             }
 
             @Override
@@ -303,13 +312,16 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         return result;
     }
 
+    private long lastActionFocusAt = 0L;
+
     private final View.OnFocusChangeListener focusChangeListener = new View.OnFocusChangeListener() {
         @Override
         public void onFocusChange(View v, boolean hasFocus) {
-            if (hasFocus)
-                v.animate().scaleX(1.05f).scaleY(1.05f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
-            else
-                v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+            long now = SystemClock.elapsedRealtime();
+            TvFocusAnimator.animatePillFocus(v, hasFocus, lastActionFocusAt);
+            if (hasFocus) {
+                lastActionFocusAt = now;
+            }
         }
     };
 

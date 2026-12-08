@@ -1,8 +1,8 @@
 package com.github.tvbox.osc.ui.activity;
 
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
-import android.view.animation.BounceInterpolator;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -16,6 +16,7 @@ import com.github.tvbox.osc.ui.adapter.HistoryAdapter;
 import com.github.tvbox.osc.ui.dialog.ConfirmClearDialog;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7GridLayoutManager;
 
@@ -98,14 +99,18 @@ public class HistoryActivity extends BaseActivity {
             }
         });
         mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
+            private long lastFocusAt = 0L;
+
             @Override
             public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+                TvFocusAnimator.animateCardFocus(itemView, false, lastFocusAt);
             }
 
             @Override
             public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().scaleX(1.2f).scaleY(1.2f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+                long now = SystemClock.elapsedRealtime();
+                TvFocusAnimator.animateCardFocus(itemView, true, lastFocusAt);
+                lastFocusAt = now;
             }
 
             @Override

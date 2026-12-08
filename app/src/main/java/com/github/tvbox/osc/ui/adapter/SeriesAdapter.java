@@ -1,12 +1,12 @@
 package com.github.tvbox.osc.ui.adapter;
 
-import android.graphics.Color;
 import android.widget.TextView;
+
+import androidx.core.content.ContextCompat;
 
 import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.chad.library.adapter.base.BaseViewHolder;
 import com.github.tvbox.osc.R;
-import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.bean.VodInfo;
 
 import java.util.ArrayList;
@@ -25,11 +25,11 @@ public class SeriesAdapter extends BaseQuickAdapter<VodInfo.VodSeries, BaseViewH
     protected void convert(BaseViewHolder helper, VodInfo.VodSeries item) {
         TextView tvSeries = helper.getView(R.id.tvSeries);
         if (item.selected) {
-            // takagen99: Added Theme Color
-//            tvSeries.setTextColor(mContext.getResources().getColor(R.color.color_theme));
-            tvSeries.setTextColor(((BaseActivity) mContext).getThemeColor());
+            tvSeries.setTextColor(ContextCompat.getColor(mContext, R.color.cinema_badge_gold));
+            tvSeries.getPaint().setFakeBoldText(true);
         } else {
-            tvSeries.setTextColor(Color.WHITE);
+            tvSeries.setTextColor(ContextCompat.getColor(mContext, R.color.cinema_text_primary));
+            tvSeries.getPaint().setFakeBoldText(false);
         }
         helper.setText(R.id.tvSeries, item.name);
     }

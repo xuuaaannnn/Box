@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 略缩图加载占位图 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
-        <shape>
-            <corners android:radius="14px" />
+        <shape android:shape="rectangle">
+            <corners android:radius="@dimen/vs_12" />
+            <solid android:color="@color/cinema_surface_card" />
         </shape>
     </item>
     <item

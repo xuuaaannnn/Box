@@ -27,37 +27,28 @@
             android:layout_marginTop="@dimen/vs_10"
             android:orientation="horizontal">
 
-            <View
-                android:layout_width="@dimen/vs_5"
-                android:layout_height="match_parent"
-                android:layout_gravity="center"
-                android:layout_marginStart="@dimen/vs_50"
-                android:layout_marginLeft="@dimen/vs_50"
-                android:layout_marginTop="@dimen/vs_4"
-                android:layout_marginEnd="@dimen/vs_10"
-                android:layout_marginRight="@dimen/vs_10"
-                android:layout_marginBottom="@dimen/vs_4"
-                android:background="?attr/color_theme" />
-
             <TextView
                 android:id="@+id/tv_title_top"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center|left"
+                android:layout_marginStart="@dimen/vs_50"
+                android:layout_marginLeft="@dimen/vs_50"
                 android:layout_weight="1"
                 android:clickable="true"
                 android:ellipsize="end"
                 android:focusable="false"
                 android:focusableInTouchMode="false"
+                android:fontFamily="sans-serif-medium"
                 android:gravity="center|left"
                 android:maxLines="1"
                 android:shadowColor="@color/color_FF000000"
                 android:shadowDx="0"
                 android:shadowDy="0"
-                android:shadowRadius="3"
+                android:shadowRadius="4"
                 android:tag="tv_title_top"
                 android:text="TvTitle"
-                android:textColor="@android:color/white"
+                android:textColor="@color/cinema_text_primary"
                 android:textSize="@dimen/ts_26"
                 android:textStyle="bold"
                 android:visibility="visible" />
@@ -140,22 +131,16 @@
             android:layout_marginTop="@dimen/vs_5"
             android:orientation="horizontal">
 
-            <View
-                android:layout_width="4dp"
-                android:layout_height="20dp"
-                android:layout_gravity="bottom|center"
-                android:layout_marginStart="@dimen/vs_50"
-                android:layout_marginLeft="@dimen/vs_50"
-                android:layout_marginEnd="@dimen/vs_10"
-                android:layout_marginRight="@dimen/vs_10" />
-
             <TextView
                 android:id="@+id/tv_resolution"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center|left"
+                android:layout_marginStart="@dimen/vs_50"
+                android:layout_marginLeft="@dimen/vs_50"
                 android:layout_weight="1"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
                 android:gravity="left"
                 android:maxLines="1"
                 android:shadowColor="@color/color_FF000000"
@@ -163,9 +148,8 @@
                 android:shadowDy="0"
                 android:shadowRadius="3"
                 android:tag="tv_resolution"
-                android:textColor="@android:color/white"
-                android:textSize="@dimen/ts_20"
-                android:textStyle="bold"
+                android:textColor="@color/cinema_text_secondary"
+                android:textSize="@dimen/ts_18"
                 android:visibility="visible" />
         </LinearLayout>
 
@@ -679,17 +663,17 @@
                 android:layout_width="@dimen/vs_480"
                 android:layout_height="wrap_content"
                 android:layout_gravity="right"
-                android:fontFamily="sans-serif"
+                android:fontFamily="sans-serif-light"
                 android:gravity="right"
                 android:maxLines="1"
                 android:paddingRight="@dimen/vs_50"
                 android:shadowColor="@color/color_FF000000"
                 android:shadowDx="0"
                 android:shadowDy="0"
-                android:shadowRadius="3"
+                android:shadowRadius="4"
                 android:text="09:30 PM"
-                android:textColor="@android:color/white"
-                android:textSize="@dimen/vs_60"
+                android:textColor="@color/cinema_text_primary"
+                android:textSize="@dimen/vs_55"
                 android:textStyle="normal"
                 android:visibility="visible" />
         </LinearLayout>
@@ -726,7 +710,7 @@
                 android:layout_width="@dimen/vs_480"
                 android:layout_height="wrap_content"
                 android:layout_gravity="right"
-                android:fontFamily="sans-serif"
+                android:fontFamily="sans-serif-medium"
                 android:gravity="right"
                 android:maxLines="1"
                 android:paddingRight="@dimen/vs_50"
@@ -735,8 +719,8 @@
                 android:shadowDy="0"
                 android:shadowRadius="3"
                 android:text=""
-                android:textColor="@android:color/white"
-                android:textSize="@dimen/vs_20"
+                android:textColor="@color/cinema_text_secondary"
+                android:textSize="@dimen/ts_20"
                 android:textStyle="normal"
                 android:visibility="visible" />
         </LinearLayout>
@@ -778,8 +762,8 @@
                 android:focusable="false"
                 android:focusableInTouchMode="false"
                 android:max="1000"
-                android:maxHeight="@dimen/vs_3"
-                android:minHeight="@dimen/vs_3"
+                android:maxHeight="@dimen/vs_5"
+                android:minHeight="@dimen/vs_5"
                 android:padding="@dimen/vs_2"
                 android:paddingStart="@dimen/vs_0"
                 android:paddingEnd="@dimen/vs_0"

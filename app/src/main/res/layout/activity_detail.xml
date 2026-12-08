@@ -1,33 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Apple TV / Infuse Detail Hero with lightweight artwork backdrop & frosted scrim -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
+    <ImageView
+        android:id="@+id/ivBackdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.48"
+        android:scaleType="centerCrop" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/cinema_detail_backdrop_scrim" />
+
     <LinearLayout
         android:id="@+id/llLayout"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:orientation="vertical">
 
         <LinearLayout
             android:id="@+id/topLayout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/vs_20"
+            android:layout_marginTop="@dimen/vs_25"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:orientation="horizontal"
             android:paddingLeft="@dimen/vs_50"
             android:paddingRight="@dimen/vs_50"
-            android:paddingBottom="@dimen/vs_10">
+            android:paddingBottom="@dimen/vs_15">
 
             <ImageView
                 android:id="@+id/ivThumb"
-                android:layout_width="@dimen/vs_225"
+                android:layout_width="@dimen/vs_214"
                 android:layout_height="@dimen/vs_300"
                 android:clickable="true"
                 android:focusable="false"
-                android:scaleType="fitXY" />
+                android:scaleType="centerCrop" />
 
             <View
                 android:id="@+id/previewPlayerPlace"
@@ -38,87 +55,94 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="@dimen/vs_300"
-                android:layout_marginStart="@dimen/vs_20"
-                android:layout_marginLeft="@dimen/vs_20"
+                android:layout_marginStart="@dimen/vs_30"
+                android:layout_marginLeft="@dimen/vs_30"
+                android:clipChildren="false"
+                android:clipToPadding="false"
                 android:orientation="vertical">
 
                 <TextView
                     android:id="@+id/tvName"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="@dimen/vs_5"
+                    android:layout_marginBottom="@dimen/vs_8"
                     android:ellipsize="end"
                     android:focusable="false"
+                    android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
+                    android:shadowColor="@color/color_000000_80"
+                    android:shadowDx="0"
+                    android:shadowDy="2"
+                    android:shadowRadius="4"
                     android:singleLine="true"
-                    android:textColor="@android:color/white"
-                    android:textSize="@dimen/ts_30"
+                    android:textColor="@color/cinema_text_primary"
+                    android:textSize="@dimen/ts_34"
                     android:textStyle="bold" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="@dimen/vs_5"
+                    android:layout_marginBottom="@dimen/vs_6"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/tvSite"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="@dimen/vs_10"
-                        android:layout_marginRight="@dimen/vs_10"
+                        android:layout_marginEnd="@dimen/vs_12"
+                        android:layout_marginRight="@dimen/vs_12"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:singleLine="true"
-                        android:textColor="@color/color_FFFFFF_80"
+                        android:textColor="@color/cinema_text_secondary"
                         android:textSize="@dimen/ts_18" />
 
                     <TextView
                         android:id="@+id/tvYear"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="@dimen/vs_10"
-                        android:layout_marginRight="@dimen/vs_10"
+                        android:layout_marginEnd="@dimen/vs_12"
+                        android:layout_marginRight="@dimen/vs_12"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:singleLine="true"
-                        android:textColor="@color/color_FFFFFF_80"
+                        android:textColor="@color/cinema_text_secondary"
                         android:textSize="@dimen/ts_18" />
 
                     <TextView
                         android:id="@+id/tvArea"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="@dimen/vs_10"
-                        android:layout_marginRight="@dimen/vs_10"
+                        android:layout_marginEnd="@dimen/vs_12"
+                        android:layout_marginRight="@dimen/vs_12"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:singleLine="true"
-                        android:textColor="@color/color_FFFFFF_80"
+                        android:textColor="@color/cinema_text_secondary"
                         android:textSize="@dimen/ts_18" />
 
                     <TextView
                         android:id="@+id/tvLang"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="@dimen/vs_10"
-                        android:layout_marginRight="@dimen/vs_10"
+                        android:layout_marginEnd="@dimen/vs_12"
+                        android:layout_marginRight="@dimen/vs_12"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:singleLine="true"
-                        android:textColor="@color/color_FFFFFF_80"
+                        android:textColor="@color/cinema_text_secondary"
                         android:textSize="@dimen/ts_18" />
 
                     <TextView
                         android:id="@+id/tvType"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="@dimen/vs_10"
-                        android:layout_marginRight="@dimen/vs_10"
+                        android:layout_marginEnd="@dimen/vs_12"
+                        android:layout_marginRight="@dimen/vs_12"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:singleLine="true"
-                        android:textColor="@color/color_FFFFFF_80"
+                        android:textColor="@color/cinema_text_secondary"
                         android:textSize="@dimen/ts_18" />
                 </LinearLayout>
 
@@ -126,30 +150,30 @@
                     android:id="@+id/tvActor"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="@dimen/vs_5"
+                    android:layout_marginBottom="@dimen/vs_4"
                     android:ellipsize="end"
                     android:singleLine="true"
-                    android:textColor="@color/color_FFFFFF_80"
-                    android:textSize="@dimen/ts_18" />
+                    android:textColor="@color/cinema_text_secondary"
+                    android:textSize="@dimen/ts_16" />
 
                 <TextView
                     android:id="@+id/tvDirector"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="@dimen/vs_5"
+                    android:layout_marginBottom="@dimen/vs_6"
                     android:ellipsize="end"
                     android:singleLine="true"
-                    android:textColor="@color/color_FFFFFF_80"
-                    android:textSize="@dimen/ts_18" />
+                    android:textColor="@color/cinema_text_secondary"
+                    android:textSize="@dimen/ts_16" />
 
                 <TextView
                     android:id="@+id/tvDes"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
-                    android:lineSpacingMultiplier="1.1"
+                    android:lineSpacingMultiplier="1.22"
                     android:maxLines="4"
-                    android:textColor="@color/color_FFFFFF_80"
+                    android:textColor="@color/cinema_text_secondary"
                     android:textSize="@dimen/ts_16" />
 
                 <Space
@@ -160,97 +184,125 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/tvPlay"
-                        android:layout_width="@dimen/vs_100"
-                        android:layout_height="@dimen/vs_40"
-                        android:layout_marginEnd="@dimen/vs_10"
-                        android:layout_marginRight="@dimen/vs_10"
-                        android:background="@drawable/button_detail_all"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/vs_45"
+                        android:layout_marginEnd="@dimen/vs_12"
+                        android:layout_marginRight="@dimen/vs_12"
+                        android:background="@drawable/cinema_cta_primary"
                         android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
                         android:gravity="center"
+                        android:minWidth="@dimen/vs_110"
+                        android:paddingLeft="@dimen/vs_20"
+                        android:paddingRight="@dimen/vs_20"
                         android:text="@string/det_play"
-                        android:textColor="@android:color/white"
-                        android:textSize="@dimen/vs_20" />
+                        android:textColor="@color/cinema_btn_text_selector"
+                        android:textSize="@dimen/ts_18"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvQuickSearch"
-                        android:layout_width="@dimen/vs_100"
-                        android:layout_height="@dimen/vs_40"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/vs_45"
                         android:layout_marginEnd="@dimen/vs_10"
                         android:layout_marginRight="@dimen/vs_10"
-                        android:background="@drawable/button_detail_all"
+                        android:background="@drawable/cinema_pill_invert"
                         android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
                         android:gravity="center"
+                        android:minWidth="@dimen/vs_95"
+                        android:paddingLeft="@dimen/vs_14"
+                        android:paddingRight="@dimen/vs_14"
                         android:text="@string/det_search"
-                        android:textColor="@android:color/white"
-                        android:textSize="@dimen/vs_20" />
+                        android:textColor="@color/cinema_btn_text_selector"
+                        android:textSize="@dimen/ts_18" />
 
                     <TextView
                         android:id="@+id/tvSort"
-                        android:layout_width="@dimen/vs_100"
-                        android:layout_height="@dimen/vs_40"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/vs_45"
                         android:layout_marginEnd="@dimen/vs_10"
                         android:layout_marginRight="@dimen/vs_10"
-                        android:background="@drawable/button_detail_all"
+                        android:background="@drawable/cinema_pill_invert"
                         android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
                         android:gravity="center"
+                        android:minWidth="@dimen/vs_95"
+                        android:paddingLeft="@dimen/vs_14"
+                        android:paddingRight="@dimen/vs_14"
                         android:text="@string/det_sort"
-                        android:textColor="@android:color/white"
-                        android:textSize="@dimen/vs_20" />
+                        android:textColor="@color/cinema_btn_text_selector"
+                        android:textSize="@dimen/ts_18" />
 
                     <TextView
                         android:id="@+id/tvPush"
-                        android:layout_width="@dimen/vs_100"
-                        android:layout_height="@dimen/vs_40"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/vs_45"
                         android:layout_marginEnd="@dimen/vs_10"
                         android:layout_marginRight="@dimen/vs_10"
-                        android:background="@drawable/button_detail_all"
+                        android:background="@drawable/cinema_pill_invert"
                         android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
                         android:gravity="center"
+                        android:minWidth="@dimen/vs_95"
+                        android:paddingLeft="@dimen/vs_14"
+                        android:paddingRight="@dimen/vs_14"
                         android:text="@string/det_push"
-                        android:textColor="@android:color/white"
-                        android:textSize="@dimen/vs_20" />
-                        
+                        android:textColor="@color/cinema_btn_text_selector"
+                        android:textSize="@dimen/ts_18" />
+
                     <TextView
                         android:id="@+id/tvDesc"
-                        android:layout_width="@dimen/vs_100"
-                        android:layout_height="@dimen/vs_40"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/vs_45"
                         android:layout_marginEnd="@dimen/vs_10"
                         android:layout_marginRight="@dimen/vs_10"
-                        android:background="@drawable/button_detail_all"
+                        android:background="@drawable/cinema_pill_invert"
                         android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
                         android:gravity="center"
+                        android:minWidth="@dimen/vs_95"
+                        android:paddingLeft="@dimen/vs_14"
+                        android:paddingRight="@dimen/vs_14"
                         android:text="@string/det_desc"
-                        android:textColor="@android:color/white"
-                        android:textSize="@dimen/vs_20" />    
+                        android:textColor="@color/cinema_btn_text_selector"
+                        android:textSize="@dimen/ts_18" />
 
                     <TextView
                         android:id="@+id/tvCollect"
-                        android:layout_width="@dimen/vs_110"
-                        android:layout_height="@dimen/vs_40"
-                        android:background="@drawable/button_detail_all"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/vs_45"
+                        android:background="@drawable/cinema_pill_invert"
                         android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
                         android:gravity="center"
+                        android:minWidth="@dimen/vs_100"
+                        android:paddingLeft="@dimen/vs_14"
+                        android:paddingRight="@dimen/vs_14"
                         android:text="@string/det_fav"
-                        android:textColor="@android:color/white"
-                        android:textSize="@dimen/vs_20" />
+                        android:textColor="@color/cinema_btn_text_selector"
+                        android:textSize="@dimen/ts_18" />
 
                     <ImageView
                         android:id="@+id/tvPlayUrl"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_gravity="center"
-                        android:layout_marginStart="@dimen/vs_15"
-                        android:layout_marginLeft="@dimen/vs_15"
+                        android:layout_marginStart="@dimen/vs_12"
+                        android:layout_marginLeft="@dimen/vs_12"
+                        android:alpha="0.82"
                         android:focusable="false"
                         app:srcCompat="@drawable/button_detail_link" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
-
 
         <LinearLayout
             android:id="@+id/mEmptyPlaylist"
@@ -265,6 +317,7 @@
                 android:layout_width="@dimen/vs_128"
                 android:layout_height="@dimen/vs_128"
                 android:layout_gravity="center"
+                android:alpha="0.7"
                 android:src="@drawable/icon_empty" />
 
             <TextView
@@ -275,7 +328,7 @@
                 android:layout_marginLeft="@dimen/vs_10"
                 android:gravity="center"
                 android:text="暂无播放数据"
-                android:textColor="@android:color/white"
+                android:textColor="@color/cinema_text_secondary"
                 android:textSize="@dimen/ts_24" />
         </LinearLayout>
 
@@ -288,20 +341,20 @@
             android:layout_marginRight="@dimen/vs_50"
             android:clipChildren="false"
             android:clipToPadding="false"
-            app:tv_horizontalSpacingWithMargins="@dimen/vs_10"
+            app:tv_horizontalSpacingWithMargins="@dimen/vs_12"
             app:tv_selectedItemIsCentered="true" />
-            
+
         <com.owen.tvrecyclerview.widget.TvRecyclerView
             android:id="@+id/mSeriesGroupView"
             android:layout_width="match_parent"
             android:layout_height="@dimen/vs_45"
             android:layout_marginLeft="@dimen/vs_50"
-            android:layout_marginTop="@dimen/vs_10"
+            android:layout_marginTop="@dimen/vs_8"
             android:layout_marginRight="@dimen/vs_50"
             android:clipChildren="false"
             android:clipToPadding="false"
             app:tv_horizontalSpacingWithMargins="@dimen/vs_10"
-            app:tv_selectedItemIsCentered="true" />    
+            app:tv_selectedItemIsCentered="true" />
 
         <com.owen.tvrecyclerview.widget.TvRecyclerView
             android:id="@+id/mGridView"
@@ -310,10 +363,10 @@
             android:layout_marginLeft="@dimen/vs_50"
             android:layout_marginTop="@dimen/vs_10"
             android:layout_marginRight="@dimen/vs_50"
-            android:layout_marginBottom="@dimen/vs_30"
+            android:layout_marginBottom="@dimen/vs_25"
             android:clipChildren="false"
             android:clipToPadding="false"
-            app:tv_horizontalSpacingWithMargins="@dimen/vs_10"
+            app:tv_horizontalSpacingWithMargins="@dimen/vs_12"
             app:tv_selectedItemIsCentered="true"
             app:tv_verticalSpacingWithMargins="@dimen/vs_10" />
     </LinearLayout>
@@ -324,7 +377,7 @@
         android:layout_height="@dimen/vs_300"
         android:layout_marginStart="@dimen/vs_50"
         android:layout_marginLeft="@dimen/vs_50"
-        android:layout_marginTop="@dimen/vs_20"
+        android:layout_marginTop="@dimen/vs_25"
         android:visibility="gone" />
 
     <View
@@ -333,7 +386,7 @@
         android:layout_height="@dimen/vs_300"
         android:layout_marginStart="@dimen/vs_50"
         android:layout_marginLeft="@dimen/vs_50"
-        android:layout_marginTop="@dimen/vs_20"
+        android:layout_marginTop="@dimen/vs_25"
         android:background="@drawable/button_detail_preview"
         android:focusable="true"
         android:visibility="gone" />

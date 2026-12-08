@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Apple TV / Infuse Obsidian Cinema Palette -->
+    <color name="cinema_canvas_top">#141C2B</color>
+    <color name="cinema_canvas_mid">#0B0F17</color>
+    <color name="cinema_canvas_bottom">#06080D</color>
+
+    <color name="cinema_surface">#141925</color>
+    <color name="cinema_surface_card">#171E2C</color>
+    <color name="cinema_surface_panel">#CC0E131D</color>
+    <color name="cinema_surface_dialog">#F0121722</color>
+    <color name="cinema_surface_elevated">#E6182030</color>
+
+    <color name="cinema_pill_rest">#18FFFFFF</color>
+    <color name="cinema_pill_rest_strong">#26FFFFFF</color>
+    <color name="cinema_pill_focus_glass">#3AFFFFFF</color>
+    <color name="cinema_pill_stroke">#22FFFFFF</color>
+    <color name="cinema_pill_stroke_strong">#42FFFFFF</color>
+
+    <color name="cinema_focus_white">#F5F7FA</color>
+    <color name="cinema_focus_ring">#F5FFFFFF</color>
+
+    <color name="cinema_text_primary">#F5F7FA</color>
+    <color name="cinema_text_secondary">#A6B2C6</color>
+    <color name="cinema_text_tertiary">#717D94</color>
+    <color name="cinema_text_on_light">#0A0D14</color>
+
+    <color name="cinema_badge_bg">#CC0A0E16</color>
+    <color name="cinema_badge_gold">#F5C451</color>
+    <color name="cinema_divider">#1AFFFFFF</color>
+</resources>

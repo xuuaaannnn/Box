@@ -130,6 +130,39 @@ public class ImgUtil {
         loadInternal(url, view, roundingRadius, 0, 0, true);
     }
 
+    /**
+     * Loads a lightweight, downsampled (640x360 RGB_565) cinematic backdrop for DetailActivity.
+     * Safe for 1GB RAM / Android 6 TV boxes without GPU blur shader overhead.
+     */
+    public static void loadBackdrop(String url, ImageView view) {
+        if (view == null) return;
+        if (TextUtils.isEmpty(url)) {
+            view.setImageDrawable(null);
+            return;
+        }
+        String imageKey = getImageKey(url);
+        if (isFailedImageBlocked(imageKey)) {
+            view.setImageDrawable(null);
+            return;
+        }
+        Object imageUrl = getUrl(url);
+        if (imageUrl == null) {
+            view.setImageDrawable(null);
+            return;
+        }
+        RequestOptions opts = new RequestOptions()
+                .format(DecodeFormat.PREFER_RGB_565)
+                .diskCacheStrategy(getDiskCacheStrategy(4))
+                .override(640, 360)
+                .transform(new CenterCrop());
+        view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Glide.with(view.getContext())
+                .asBitmap()
+                .load(imageUrl)
+                .apply(opts)
+                .into(view);
+    }
+
     public static void load(String url, ImageView view, int roundingRadius, int newWidth, int newHeight) {
         loadInternal(url, view, roundingRadius, newWidth, newHeight, false);
     }
@@ -172,7 +205,7 @@ public class ImgUtil {
                 .load(imageUrl)
                 .error(R.drawable.img_loading_placeholder)
                 .placeholder(R.drawable.img_loading_placeholder)
-                .listener(getListener(view, ImageView.ScaleType.FIT_XY, imageKey))
+                .listener(getListener(view, ImageView.ScaleType.CENTER_CROP, imageKey))
                 .apply(requestOptions)
                 .into(view);
         }

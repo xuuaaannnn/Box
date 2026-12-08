@@ -2,8 +2,8 @@ package com.github.tvbox.osc.ui.activity;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
-import android.view.animation.BounceInterpolator;// 添加选中放大效果
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -29,6 +29,7 @@ import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.LowEndProfile;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SearchSessionController;
+import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7GridLayoutManager;
@@ -150,34 +151,19 @@ public class FastSearchActivity extends BaseActivity {
                 filterResult(spName);
             }
         });
-        // 添加选中放大效果（低端机或快速连按方向键时跳过弹性动画防掉帧）
         mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
             private long lastFocusAt = 0L;
 
             @Override
             public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().cancel();
-                long now = android.os.SystemClock.elapsedRealtime();
-                if (LowEndProfile.isLowEndDevice(mContext) || LowEndProfile.shouldSkipFocusAnimation(now, lastFocusAt)) {
-                    itemView.setScaleX(1.0f);
-                    itemView.setScaleY(1.0f);
-                } else {
-                    itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(150).start();
-                }
+                TvFocusAnimator.animateCardFocus(itemView, false, lastFocusAt);
             }
 
             @Override
             public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().cancel();
-                long now = android.os.SystemClock.elapsedRealtime();
-                boolean skip = LowEndProfile.isLowEndDevice(mContext) || LowEndProfile.shouldSkipFocusAnimation(now, lastFocusAt);
+                long now = SystemClock.elapsedRealtime();
+                TvFocusAnimator.animateCardFocus(itemView, true, lastFocusAt);
                 lastFocusAt = now;
-                if (skip) {
-                    itemView.setScaleX(1.06f);
-                    itemView.setScaleY(1.06f);
-                } else {
-                    itemView.animate().scaleX(1.12f).scaleY(1.12f).setDuration(180).setInterpolator(new BounceInterpolator()).start();
-                }
             }
 
             @Override

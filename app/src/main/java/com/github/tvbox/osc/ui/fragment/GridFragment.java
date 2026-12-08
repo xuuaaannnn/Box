@@ -2,10 +2,10 @@ package com.github.tvbox.osc.ui.fragment;
 import android.content.res.TypedArray;
 import android.content.Context;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.BounceInterpolator;
 import androidx.core.content.ContextCompat;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
@@ -32,6 +32,7 @@ import com.github.tvbox.osc.util.ImgUtil;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.github.tvbox.osc.viewmodel.DoubanHomeViewModel;
 import com.orhanobut.hawk.Hawk;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
@@ -219,14 +220,18 @@ public class GridFragment extends BaseLazyFragment {
             }
         }, mGridView);
         mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
+            private long lastFocusAt = 0L;
+
             @Override
             public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+                TvFocusAnimator.animateCardFocus(itemView, false, lastFocusAt);
             }
 
             @Override
             public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                itemView.animate().scaleX(1.2f).scaleY(1.2f).setDuration(300).setInterpolator(new BounceInterpolator()).start();
+                long now = SystemClock.elapsedRealtime();
+                TvFocusAnimator.animateCardFocus(itemView, true, lastFocusAt);
+                lastFocusAt = now;
             }
 
             @Override

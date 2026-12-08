@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Apple TV / Infuse full-bleed multi-layer backdrop vignette (zero seam) -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="#B8090D16"
+                android:endColor="#38090D16"
+                android:startColor="#F5080C14"
+                android:type="linear" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="90"
+                android:centerColor="#D6090D16"
+                android:centerY="0.46"
+                android:endColor="#24090D16"
+                android:startColor="#FF080C14"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>
