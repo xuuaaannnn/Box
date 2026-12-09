@@ -1,17 +1,11 @@
 package com.github.tvbox.osc.ui.activity;
 
 import android.Manifest;
-import android.content.Context;
-import android.animation.Animator;
-import android.animation.AnimatorSet;
-import android.animation.IntEvaluator;
-import android.animation.ObjectAnimator;
 import android.annotation.SuppressLint;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.Resources;
 import android.graphics.Color;
-import android.net.ConnectivityManager;
-import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,10 +13,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.animation.AccelerateInterpolator;
-import android.view.animation.AlphaAnimation;
-import android.view.animation.Animation;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -44,17 +35,15 @@ import com.github.tvbox.osc.ui.adapter.HomePageAdapter;
 import com.github.tvbox.osc.ui.adapter.SortAdapter;
 import com.github.tvbox.osc.ui.dialog.TipDialog;
 import com.github.tvbox.osc.ui.fragment.GridFragment;
+import com.github.tvbox.osc.ui.fragment.LibraryFragment;
 import com.github.tvbox.osc.ui.fragment.UserFragment;
 import com.github.tvbox.osc.ui.tv.widget.DefaultTransformer;
 import com.github.tvbox.osc.ui.tv.widget.FixedSpeedScroller;
 import com.github.tvbox.osc.ui.tv.widget.NoScrollViewPager;
-import com.github.tvbox.osc.ui.tv.widget.ViewObj;
 import com.github.tvbox.osc.util.AppManager;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
-import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
-import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.orhanobut.hawk.Hawk;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
@@ -64,29 +53,26 @@ import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
-import java.io.File;
 import java.lang.reflect.Field;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 import me.jessyan.autosize.utils.AutoSizeUtils;
 
 public class HomeActivity extends BaseActivity {
+    private static final String LIBRARY_TAB_ID = "library:local";
 
     // takagen99: Added to allow read string
     private static Resources res;
 
     private View currentView;
-    private LinearLayout topLayout;
     private LinearLayout contentLayout;
-    private TextView tvName;
-    private ImageView tvWifi;
     private ImageView tvFind;
-    private ImageView tvStyle;
-    private ImageView tvDraw;
+    private LinearLayout tvLiveTop;
     private ImageView tvMenu;
     private TextView tvDate;
     private TvRecyclerView mGridView;
@@ -105,12 +91,9 @@ public class HomeActivity extends BaseActivity {
         @SuppressLint({"DefaultLocale", "SetTextI18n"})
         @Override
         public void run() {
-            Date date = new Date();
-            @SuppressLint("SimpleDateFormat")
-			//修改时间分隔符
-            SimpleDateFormat timeFormat = new SimpleDateFormat(getString(R.string.hm_date1) + " | " + getString(R.string.hm_date2));
-            tvDate.setText(timeFormat.format(date));
-            mHandler.postDelayed(this, 1000);
+            SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm", Locale.getDefault());
+            tvDate.setText(timeFormat.format(new Date()));
+            mHandler.postDelayed(this, 10_000);
         }
     };
 
@@ -123,14 +106,13 @@ public class HomeActivity extends BaseActivity {
 
     @Override
     protected void init() {
-        // takagen99: Added to allow read string
         res = getResources();
 
         EventBus.getDefault().register(this);
         ControlManager.get().startServer();
         App.startWebserver();
         initView();
-        initDoubanHome();
+        initHomeCatalog();
         useCacheConfig = true;
         Intent intent = getIntent();
         if (intent != null && intent.getExtras() != null) {
@@ -140,18 +122,13 @@ public class HomeActivity extends BaseActivity {
         initData();
     }
 
-    // takagen99: Added to allow read string
     public static Resources getRes() {
         return res;
     }
 
     private void initView() {
-        this.topLayout = findViewById(R.id.topLayout);
-        this.tvName = findViewById(R.id.tvName);
-        this.tvWifi = findViewById(R.id.tvWifi);
         this.tvFind = findViewById(R.id.tvFind);
-        this.tvStyle = findViewById(R.id.tvStyle);
-        this.tvDraw = findViewById(R.id.tvDrawer);
+        this.tvLiveTop = findViewById(R.id.tvLiveTop);
         this.tvMenu = findViewById(R.id.tvMenu);
         this.tvDate = findViewById(R.id.tvDate);
         this.contentLayout = findViewById(R.id.contentLayout);
@@ -159,8 +136,9 @@ public class HomeActivity extends BaseActivity {
         this.mViewPager = findViewById(R.id.mViewPager);
         this.sortAdapter = new SortAdapter();
         this.mGridView.setLayoutManager(new V7LinearLayoutManager(this.mContext, 0, false));
-        this.mGridView.setSpacingWithMargins(0, AutoSizeUtils.dp2px(this.mContext, 10.0f));
+        this.mGridView.setSpacingWithMargins(0, AutoSizeUtils.dp2px(this.mContext, 8.0f));
         this.mGridView.setAdapter(this.sortAdapter);
+
         sortAdapter.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
             @Override
             public void onChanged() {
@@ -173,17 +151,22 @@ public class HomeActivity extends BaseActivity {
                 });
             }
         });
+
         this.mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
             private long lastSortFocusAt = 0L;
 
             public void onItemPreSelected(TvRecyclerView tvRecyclerView, View view, int position) {
-                if (view != null && !HomeActivity.this.isDownOrUp) {
+                if (view != null) {
                     TvFocusAnimator.animatePillFocus(view, false, lastSortFocusAt);
                     TextView textView = view.findViewById(R.id.tvTitle);
-                    textView.getPaint().setFakeBoldText(false);
-                    textView.setTextColor(HomeActivity.this.getResources().getColor(R.color.cinema_text_secondary));
+                    boolean keepActive = (position == currentSelected);
+                    textView.getPaint().setFakeBoldText(keepActive);
+                    textView.setTextColor(HomeActivity.this.getResources().getColor(
+                            keepActive ? R.color.cinema_text_primary : R.color.cinema_text_secondary));
                     textView.invalidate();
-                    view.findViewById(R.id.tvFilter).setVisibility(View.GONE);
+                    if (!keepActive) {
+                        view.findViewById(R.id.tvFilter).setVisibility(View.GONE);
+                    }
                 }
             }
 
@@ -199,8 +182,6 @@ public class HomeActivity extends BaseActivity {
                     textView.getPaint().setFakeBoldText(true);
                     textView.setTextColor(HomeActivity.this.getResources().getColor(R.color.cinema_text_primary));
                     textView.invalidate();
-//                    if (!sortAdapter.getItem(position).filters.isEmpty())
-//                        view.findViewById(R.id.tvFilter).setVisibility(View.VISIBLE);
                     if (position == -1) {
                         position = 0;
                         HomeActivity.this.mGridView.setSelection(0);
@@ -212,7 +193,7 @@ public class HomeActivity extends BaseActivity {
                     HomeActivity.this.sortFocusView = view;
                     HomeActivity.this.sortFocused = position;
                     mHandler.removeCallbacks(mDataRunnable);
-                    mHandler.postDelayed(mDataRunnable, 200);
+                    mHandler.postDelayed(mDataRunnable, 160);
                 }
             }
 
@@ -220,150 +201,69 @@ public class HomeActivity extends BaseActivity {
             public void onItemClick(TvRecyclerView parent, View itemView, int position) {
                 if (itemView != null && currentSelected == position) {
                     BaseLazyFragment baseLazyFragment = fragments.get(currentSelected);
-                    if ((baseLazyFragment instanceof GridFragment) && !sortAdapter.getItem(position).filters.isEmpty()) {// 弹出筛选
+                    if ((baseLazyFragment instanceof GridFragment) && !sortAdapter.getItem(position).filters.isEmpty()) {
                         ((GridFragment) baseLazyFragment).showFilter();
                     }
                 }
             }
         });
-        this.mGridView.setOnInBorderKeyEventListener(new TvRecyclerView.OnInBorderKeyEventListener() {
-            public boolean onInBorderKeyEvent(int direction, View view) {
-                if (direction == View.FOCUS_UP) {
-                    BaseLazyFragment baseLazyFragment = fragments.get(sortFocused);
-                    if ((baseLazyFragment instanceof GridFragment)) {// 弹出筛选
-                        ((GridFragment) baseLazyFragment).forceRefresh();
-                    }
-                }
-                if (direction != View.FOCUS_DOWN) {
-                    return false;
-                }
+
+        this.mGridView.setOnInBorderKeyEventListener((direction, view) -> {
+            if (direction == View.FOCUS_UP) {
                 BaseLazyFragment baseLazyFragment = fragments.get(sortFocused);
-                if (!(baseLazyFragment instanceof GridFragment)) {
-                    return false;
-                }
-                return !((GridFragment) baseLazyFragment).isLoad();
-            }
-        });
-        // Button : TVBOX >> Delete Cache (with confirmation) / Longclick to Refresh Source --
-        tvName.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                FastClickCheckUtil.check(v);
-                new androidx.appcompat.app.AlertDialog.Builder(HomeActivity.this)
-                        .setTitle("清理缓存")
-                        .setMessage("确认清理本地缓存并重新加载首页？")
-                        .setPositiveButton("确定", (dialog, which) -> {
-                            File dir = getCacheDir();
-                            FileUtils.recursiveDelete(dir);
-                            dir = getExternalCacheDir();
-                            FileUtils.recursiveDelete(dir);
-                            Toast.makeText(HomeActivity.this, getString(R.string.hm_cache_del), Toast.LENGTH_SHORT).show();
-                            if (dataInitOk && jarInitOk) {
-                                String cspCachePath = FileUtils.getFilePath() + "/csp/";
-                                String jarUrl = ApiConfig.get().getSpider();
-                                File cspCacheDir = new File(cspCachePath + MD5.string2MD5(jarUrl) + ".jar");
-                                if (!cspCacheDir.exists()) {
-                                    reloadHome();
-                                    return;
-                                }
-                                new Thread(() -> {
-                                    try {
-                                        FileUtils.deleteFile(cspCacheDir);
-                                        ApiConfig.get().clearJarLoader();
-                                        reloadHome();
-                                    } catch (Exception e) {
-                                        e.printStackTrace();
-                                    }
-                                }).start();
-                            }
-                        })
-                        .setNegativeButton("取消", null)
-                        .show();
-            }
-        });
-        tvName.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                reloadHome();
-                return true;
-            }
-        });
-        // Button : Wifi >> Go into Android Wifi Settings -------------
-        tvWifi.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                try {
-                    startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
-                }catch (Exception ignored){
+                if (baseLazyFragment instanceof GridFragment) {
+                    ((GridFragment) baseLazyFragment).forceRefresh();
                 }
             }
-        });
-        // Button : Search --------------------------------------------
-        tvFind.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                jumpActivity(SearchActivity.class);
+            if (direction != View.FOCUS_DOWN) {
+                return false;
             }
-        });
-        // Button : Style --------------------------------------------
-        tvStyle.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                try {
-                    Hawk.put(HawkConfig.HOME_REC_STYLE, !Hawk.get(HawkConfig.HOME_REC_STYLE, false));
-                    if (Hawk.get(HawkConfig.HOME_REC_STYLE, false)) {
-                        UserFragment.tvHotListForGrid.setVisibility(View.VISIBLE);
-                        UserFragment.tvHotListForLine.setVisibility(View.GONE);
-                        Toast.makeText(HomeActivity.this, getString(R.string.hm_style_grid), Toast.LENGTH_SHORT).show();
-                        tvStyle.setImageResource(R.drawable.hm_up_down);
-                    } else {
-                        UserFragment.tvHotListForGrid.setVisibility(View.GONE);
-                        UserFragment.tvHotListForLine.setVisibility(View.VISIBLE);
-                        Toast.makeText(HomeActivity.this, getString(R.string.hm_style_line), Toast.LENGTH_SHORT).show();
-                        tvStyle.setImageResource(R.drawable.hm_left_right);
-                    }
-                } catch (Exception ex) {
-                }
+            BaseLazyFragment baseLazyFragment = fragments.get(sortFocused);
+            if (!(baseLazyFragment instanceof GridFragment)) {
+                return false;
             }
+            return !((GridFragment) baseLazyFragment).isLoad();
         });
-        // Button : Drawer >> To go into App Drawer -------------------
-        tvDraw.setOnClickListener(new View.OnClickListener() {
+
+        View.OnFocusChangeListener topPillFocus = new View.OnFocusChangeListener() {
+            private long lastAt = 0L;
+
             @Override
-            public void onClick(View view) {
-                jumpActivity(AppsActivity.class);
+            public void onFocusChange(View v, boolean hasFocus) {
+                long now = SystemClock.elapsedRealtime();
+                TvFocusAnimator.animatePillFocus(v, hasFocus, lastAt);
+                if (hasFocus) lastAt = now;
             }
+        };
+        tvFind.setOnFocusChangeListener(topPillFocus);
+        tvLiveTop.setOnFocusChangeListener(topPillFocus);
+        tvMenu.setOnFocusChangeListener(topPillFocus);
+
+        tvFind.setOnClickListener(view -> {
+            FastClickCheckUtil.check(view);
+            jumpActivity(SearchActivity.class);
         });
-        // Button : Settings >> To go into Settings --------------------
-        tvMenu.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                jumpActivity(SettingActivity.class);
-            }
+        tvLiveTop.setOnClickListener(view -> {
+            FastClickCheckUtil.check(view);
+            jumpActivity(LivePlayActivity.class);
         });
-        // Button : Settings >> To go into App Settings ----------------
-        tvMenu.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View view) {
-                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
-                return true;
-            }
+        tvMenu.setOnClickListener(view -> {
+            FastClickCheckUtil.check(view);
+            jumpActivity(SettingActivity.class);
         });
-        // Button : Date >> Go into Android Date Settings --------------
-        tvDate.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                startActivity(new Intent(Settings.ACTION_DATE_SETTINGS));
-            }
+        tvMenu.setOnLongClickListener(view -> {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
+            return true;
         });
+
         setLoadSir(this.contentLayout);
-        //mHandler.postDelayed(mFindFocus, 250);
     }
-    //站点切换
+
     public static void homeRecf() {
         int homeRec = Hawk.get(HawkConfig.HOME_REC, -1);
         Hawk.put(HawkConfig.HOME_REC, homeRec == 0 ? 2 : 0);
     }
-    
+
     public static boolean reHome(Context appContext) {
         Intent intent = new Intent(appContext, HomeActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
@@ -374,45 +274,18 @@ public class HomeActivity extends BaseActivity {
         return true;
     }
 
-    private void initDoubanHome() {
+    private void initHomeCatalog() {
         showSuccess();
-        sortAdapter.setNewData(DoubanCatalog.createCategories(getString(R.string.app_home)));
+        List<MovieSort.SortData> categories = new ArrayList<>(DoubanCatalog.createCategories(getString(R.string.app_home)));
+        categories.add(new MovieSort.SortData(LIBRARY_TAB_ID, "片库"));
+        sortAdapter.setNewData(categories);
         initViewPager();
-        tvName.setText("豆瓣");
-        tvName.clearAnimation();
     }
 
     private boolean dataInitOk = false;
     private boolean jarInitOk = false;
 
-    // takagen99 : Check if network is available
-    boolean isNetworkAvailable() {
-        ConnectivityManager cm
-                = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-        NetworkInfo activeNetworkInfo = cm.getActiveNetworkInfo();
-        return activeNetworkInfo != null && activeNetworkInfo.isConnectedOrConnecting();
-    }
-
     private void initData() {
-        // takagen99: If network available, check connected Wifi or Lan
-        if (isNetworkAvailable()) {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-            if (cm.getActiveNetworkInfo().getType() == ConnectivityManager.TYPE_WIFI) {
-                tvWifi.setImageDrawable(res.getDrawable(R.drawable.hm_wifi));
-            } else if (cm.getActiveNetworkInfo().getType() == ConnectivityManager.TYPE_MOBILE) {
-                tvWifi.setImageDrawable(res.getDrawable(R.drawable.hm_mobile));
-            } else if (cm.getActiveNetworkInfo().getType() == ConnectivityManager.TYPE_ETHERNET) {
-                tvWifi.setImageDrawable(res.getDrawable(R.drawable.hm_lan));
-            }
-        }
-
-        // takagen99: Set Style either Grid or Line
-        if (Hawk.get(HawkConfig.HOME_REC_STYLE, false)) {
-            tvStyle.setImageResource(R.drawable.hm_up_down);
-        } else {
-            tvStyle.setImageResource(R.drawable.hm_left_right);
-        }
-
         mGridView.requestFocus();
 
         if (dataInitOk && jarInitOk) {
@@ -424,46 +297,38 @@ public class HomeActivity extends BaseActivity {
             }
             if (Hawk.get(HawkConfig.HOME_DEFAULT_SHOW, false)) {
                 jumpActivity(LivePlayActivity.class);
-            }         
+            }
             return;
         }
-        tvNameAnimation();
         if (dataInitOk && !jarInitOk) {
             if (!ApiConfig.get().getSpider().isEmpty()) {
                 ApiConfig.get().loadJar(useCacheConfig, ApiConfig.get().getSpider(), new ApiConfig.LoadConfigCallback() {
                     @Override
                     public void success() {
                         jarInitOk = true;
-                        mHandler.postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (!useCacheConfig) {
-                                    Toast.makeText(HomeActivity.this, getString(R.string.hm_ok), Toast.LENGTH_SHORT).show();
-                                }
-                                initData();
+                        mHandler.postDelayed(() -> {
+                            if (!useCacheConfig) {
+                                Toast.makeText(HomeActivity.this, getString(R.string.hm_ok), Toast.LENGTH_SHORT).show();
                             }
+                            initData();
                         }, 50);
                     }
 
                     @Override
                     public void retry() {
-
                     }
 
                     @Override
                     public void error(String msg) {
                         jarInitOk = true;
                         dataInitOk = true;
-                        mHandler.postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                if ("".equals(msg))
-                                    Toast.makeText(HomeActivity.this, getString(R.string.hm_notok), Toast.LENGTH_SHORT).show();
-                                else
-                                    Toast.makeText(HomeActivity.this, msg, Toast.LENGTH_SHORT).show();
-                                initData();
-                            }
-                        },50);
+                        mHandler.postDelayed(() -> {
+                            if ("".equals(msg))
+                                Toast.makeText(HomeActivity.this, getString(R.string.hm_notok), Toast.LENGTH_SHORT).show();
+                            else
+                                Toast.makeText(HomeActivity.this, msg, Toast.LENGTH_SHORT).show();
+                            initData();
+                        }, 50);
                     }
                 });
             }
@@ -474,12 +339,7 @@ public class HomeActivity extends BaseActivity {
 
             @Override
             public void retry() {
-                mHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        initData();
-                    }
-                });
+                mHandler.post(HomeActivity.this::initData);
             }
 
             @Override
@@ -488,72 +348,52 @@ public class HomeActivity extends BaseActivity {
                 if (ApiConfig.get().getSpider().isEmpty()) {
                     jarInitOk = true;
                 }
-                mHandler.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        initData();
-                    }
-                }, 50);
+                mHandler.postDelayed(HomeActivity.this::initData, 50);
             }
 
             @Override
             public void error(String msg) {
                 if (msg.equalsIgnoreCase("-1")) {
-                    mHandler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            dataInitOk = true;
-                            jarInitOk = true;
-                            initData();
-                        }
+                    mHandler.post(() -> {
+                        dataInitOk = true;
+                        jarInitOk = true;
+                        initData();
                     });
                     return;
                 }
-                mHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (dialog == null)
-                            dialog = new TipDialog(HomeActivity.this, msg, getString(R.string.hm_retry), getString(R.string.hm_cancel), new TipDialog.OnListener() {
-                                @Override
-                                public void left() {
-                                    mHandler.post(new Runnable() {
-                                        @Override
-                                        public void run() {
-                                            initData();
-                                            dialog.hide();
-                                        }
-                                    });
-                                }
+                mHandler.post(() -> {
+                    if (dialog == null)
+                        dialog = new TipDialog(HomeActivity.this, msg, getString(R.string.hm_retry), getString(R.string.hm_cancel), new TipDialog.OnListener() {
+                            @Override
+                            public void left() {
+                                mHandler.post(() -> {
+                                    initData();
+                                    dialog.hide();
+                                });
+                            }
 
-                                @Override
-                                public void right() {
-                                    dataInitOk = true;
-                                    jarInitOk = true;
-                                    mHandler.post(new Runnable() {
-                                        @Override
-                                        public void run() {
-                                            initData();
-                                            dialog.hide();
-                                        }
-                                    });
-                                }
+                            @Override
+                            public void right() {
+                                dataInitOk = true;
+                                jarInitOk = true;
+                                mHandler.post(() -> {
+                                    initData();
+                                    dialog.hide();
+                                });
+                            }
 
-                                @Override
-                                public void cancel() {
-                                    dataInitOk = true;
-                                    jarInitOk = true;
-                                    mHandler.post(new Runnable() {
-                                        @Override
-                                        public void run() {
-                                            initData();
-                                            dialog.hide();
-                                        }
-                                    });
-                                }
-                            });
-                        if (!dialog.isShowing())
-                            dialog.show();
-                    }
+                            @Override
+                            public void cancel() {
+                                dataInitOk = true;
+                                jarInitOk = true;
+                                mHandler.post(() -> {
+                                    initData();
+                                    dialog.hide();
+                                });
+                            }
+                        });
+                    if (!dialog.isShowing())
+                        dialog.show();
                 });
             }
         }, this);
@@ -563,8 +403,10 @@ public class HomeActivity extends BaseActivity {
         fragments.clear();
         if (sortAdapter.getData().size() > 0) {
             for (MovieSort.SortData data : sortAdapter.getData()) {
-                if (data.id.equals("my0")) {
+                if ("my0".equals(data.id)) {
                     fragments.add(UserFragment.newInstance());
+                } else if (LIBRARY_TAB_ID.equals(data.id)) {
+                    fragments.add(LibraryFragment.newInstance());
                 } else {
                     fragments.add(GridFragment.newInstance(data));
                 }
@@ -575,8 +417,8 @@ public class HomeActivity extends BaseActivity {
                 field.setAccessible(true);
                 FixedSpeedScroller scroller = new FixedSpeedScroller(mContext, new AccelerateInterpolator());
                 field.set(mViewPager, scroller);
-                scroller.setmDuration(300);
-            } catch (Exception e) {
+                scroller.setmDuration(260);
+            } catch (Exception ignored) {
             }
             mViewPager.setPageTransformer(true, new DefaultTransformer());
             mViewPager.setAdapter(pageAdapter);
@@ -586,52 +428,68 @@ public class HomeActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
-        //打断加载
-        if(isLoading()){
+        if (isLoading()) {
             refreshEmpty();
             return;
         }
-        // 如果处于 VOD 删除模式，则退出该模式并刷新界面
         if (HawkConfig.hotVodDelete) {
             HawkConfig.hotVodDelete = false;
-            UserFragment.homeHotVodAdapter.notifyDataSetChanged();
+            if (UserFragment.continueWatchingAdapter != null) {
+                UserFragment.continueWatchingAdapter.notifyDataSetChanged();
+            }
+            if (UserFragment.homeHotVodAdapter != null) {
+                UserFragment.homeHotVodAdapter.notifyDataSetChanged();
+            }
+            if (currentSelected >= 0 && currentSelected < fragments.size()
+                    && fragments.get(currentSelected) instanceof LibraryFragment) {
+                ((LibraryFragment) fragments.get(currentSelected)).refreshCurrentSection();
+            }
             return;
         }
 
-        // 检查 fragments 状态
-        if (this.fragments.size() <= 0 || this.sortFocused >= this.fragments.size() || this.sortFocused < 0) {
+        if (this.fragments.isEmpty() || this.sortFocused >= this.fragments.size() || this.sortFocused < 0) {
             doExit();
             return;
         }
 
-        BaseLazyFragment baseLazyFragment = this.fragments.get(this.sortFocused);
-        if (baseLazyFragment instanceof GridFragment) {
-            GridFragment grid = (GridFragment) baseLazyFragment;
-            // 如果当前 Fragment 能恢复之前保存的 UI 状态，则直接返回
+        BaseLazyFragment active = this.fragments.get(this.sortFocused);
+        if (active instanceof GridFragment) {
+            GridFragment grid = (GridFragment) active;
             if (grid.restoreView()) {
                 return;
             }
-            // 如果 sortFocusView 存在且没有获取焦点，则请求焦点
             if (this.sortFocusView != null && !this.sortFocusView.isFocused()) {
                 this.sortFocusView.requestFocus();
-            }
-            // 如果当前不是第一个界面，则将列表设置到第一项
-            else if (this.sortFocused != 0) {
+            } else if (this.sortFocused != 0) {
                 this.mGridView.setSelection(0);
             } else {
                 doExit();
             }
-        } else if (baseLazyFragment instanceof UserFragment && UserFragment.tvHotListForGrid.canScrollVertically(-1)) {
-            // 如果 UserFragment 列表可以向上滚动，则滚动到顶部
-            UserFragment.tvHotListForGrid.scrollToPosition(0);
-            this.mGridView.setSelection(0);
+        } else if (active instanceof LibraryFragment) {
+            LibraryFragment lib = (LibraryFragment) active;
+            if (lib.canScrollUp()) {
+                lib.scrollToTop();
+            }
+            if (this.sortFocusView != null && !this.sortFocusView.isFocused()) {
+                this.sortFocusView.requestFocus();
+            } else {
+                this.mGridView.setSelection(0);
+            }
+        } else if (active instanceof UserFragment) {
+            if (UserFragment.tvHotListForGrid != null && UserFragment.tvHotListForGrid.canScrollVertically(-1)) {
+                UserFragment.tvHotListForGrid.scrollToPosition(0);
+            }
+            if (this.sortFocusView != null && !this.sortFocusView.isFocused()) {
+                this.sortFocusView.requestFocus();
+            } else {
+                doExit();
+            }
         } else {
             doExit();
         }
     }
 
     private void doExit() {
-        // 如果两次返回间隔小于 2000 毫秒，则退出应用
         if (System.currentTimeMillis() - mExitTime < 2000) {
             AppManager.getInstance().finishAllActivity();
             EventBus.getDefault().unregister(this);
@@ -640,7 +498,6 @@ public class HomeActivity extends BaseActivity {
             android.os.Process.killProcess(android.os.Process.myPid());
             System.exit(0);
         } else {
-            // 否则仅提示用户，再按一次退出应用
             mExitTime = System.currentTimeMillis();
             Toast.makeText(mContext, getString(R.string.hm_exit), Toast.LENGTH_SHORT).show();
         }
@@ -649,21 +506,6 @@ public class HomeActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-
-        tvName.setText("豆瓣");
-        tvName.clearAnimation();
-
-        // takagen99: Icon Placement
-        if (Hawk.get(HawkConfig.HOME_SEARCH_POSITION, true)) {
-            tvFind.setVisibility(View.VISIBLE);
-        } else {
-            tvFind.setVisibility(View.GONE);
-        }
-        if (Hawk.get(HawkConfig.HOME_MENU_POSITION, true)) {
-            tvMenu.setVisibility(View.VISIBLE);
-        } else {
-            tvMenu.setVisibility(View.GONE);
-        }
         mHandler.post(mRunnable);
     }
 
@@ -683,18 +525,17 @@ public class HomeActivity extends BaseActivity {
                 newIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 HomeActivity.this.startActivity(newIntent);
             }
-        } else if (event.type == RefreshEvent.TYPE_FILTER_CHANGE) {
-            if (currentView != null) {
-//                showFilterIcon((int) event.obj);
-            }
         }
     }
 
     private void showFilterIcon(int count) {
+        if (currentView == null) return;
         boolean activated = count > 0;
-        currentView.findViewById(R.id.tvFilter).setVisibility(View.VISIBLE);
         ImageView imgView = currentView.findViewById(R.id.tvFilter);
-        imgView.setColorFilter(activated ? this.getThemeColor() : Color.WHITE);
+        if (imgView != null) {
+            imgView.setVisibility(View.VISIBLE);
+            imgView.setColorFilter(activated ? getResources().getColor(R.color.cinema_badge_gold) : Color.WHITE);
+        }
     }
 
     private final Runnable mDataRunnable = new Runnable() {
@@ -703,9 +544,22 @@ public class HomeActivity extends BaseActivity {
             if (sortChange) {
                 sortChange = false;
                 if (sortFocused != currentSelected) {
+                    int prevSelected = currentSelected;
                     currentSelected = sortFocused;
+                    if (mGridView.getLayoutManager() != null) {
+                        View prevView = mGridView.getLayoutManager().findViewByPosition(prevSelected);
+                        if (prevView != null) {
+                            TextView prevTv = prevView.findViewById(R.id.tvTitle);
+                            if (prevTv != null) {
+                                prevTv.getPaint().setFakeBoldText(false);
+                                prevTv.setTextColor(HomeActivity.this.getResources().getColor(R.color.cinema_text_secondary));
+                                prevTv.invalidate();
+                            }
+                            View prevFilter = prevView.findViewById(R.id.tvFilter);
+                            if (prevFilter != null) prevFilter.setVisibility(View.GONE);
+                        }
+                    }
                     mViewPager.setCurrentItem(sortFocused, false);
-                    changeTop(sortFocused != 0);
                 }
             }
         }
@@ -713,123 +567,16 @@ public class HomeActivity extends BaseActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (topHide < 0)
-            return false;
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-
-//            if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN) {
-//                if () {
-//
-//                }
-//            }
-        } else if (event.getAction() == KeyEvent.ACTION_UP) {
-
-        }
         return super.dispatchKeyEvent(event);
-    }
-
-    byte topHide = 0;
-
-    private void changeTop(boolean hide) {
-        ViewObj viewObj = new ViewObj(topLayout, (ViewGroup.MarginLayoutParams) topLayout.getLayoutParams());
-        AnimatorSet animatorSet = new AnimatorSet();
-        animatorSet.addListener(new Animator.AnimatorListener() {
-            @Override
-            public void onAnimationStart(Animator animation) {
-
-            }
-
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                topHide = (byte) (hide ? 1 : 0);
-            }
-
-            @Override
-            public void onAnimationCancel(Animator animation) {
-
-            }
-
-            @Override
-            public void onAnimationRepeat(Animator animation) {
-
-            }
-        });
-        // Hide Top =======================================================
-        if (hide && topHide == 0) {
-            animatorSet.playTogether(ObjectAnimator.ofObject(viewObj, "marginTop", new IntEvaluator(),
-                            Integer.valueOf(AutoSizeUtils.mm2px(this.mContext, 20.0f)),
-                            Integer.valueOf(AutoSizeUtils.mm2px(this.mContext, 0.0f))),
-                    ObjectAnimator.ofObject(viewObj, "height", new IntEvaluator(),
-                            Integer.valueOf(AutoSizeUtils.mm2px(this.mContext, 50.0f)),
-                            Integer.valueOf(AutoSizeUtils.mm2px(this.mContext, 1.0f))),
-                    ObjectAnimator.ofFloat(this.topLayout, "alpha", 1.0f, 0.0f));
-            animatorSet.setDuration(250);
-            animatorSet.start();
-            tvName.setFocusable(false);
-            tvWifi.setFocusable(false);
-            tvFind.setFocusable(false);
-            tvStyle.setFocusable(false);
-            tvDraw.setFocusable(false);
-            tvMenu.setFocusable(false);
-            return;
-        }
-        // Show Top =======================================================
-        if (!hide && topHide == 1) {
-            animatorSet.playTogether(ObjectAnimator.ofObject(viewObj, "marginTop", new IntEvaluator(),
-                            Integer.valueOf(AutoSizeUtils.mm2px(this.mContext, 0.0f)),
-                            Integer.valueOf(AutoSizeUtils.mm2px(this.mContext, 20.0f))),
-                    ObjectAnimator.ofObject(viewObj, "height", new IntEvaluator(),
-                            Integer.valueOf(AutoSizeUtils.mm2px(this.mContext, 1.0f)),
-                            Integer.valueOf(AutoSizeUtils.mm2px(this.mContext, 50.0f))),
-                    ObjectAnimator.ofFloat(this.topLayout, "alpha", 0.0f, 1.0f));
-            animatorSet.setDuration(250);
-            animatorSet.start();
-            tvName.setFocusable(true);
-            tvWifi.setFocusable(true);
-            tvFind.setFocusable(true);
-            tvStyle.setFocusable(true);
-            tvDraw.setFocusable(true);
-            tvMenu.setFocusable(true);
-        }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
         EventBus.getDefault().unregister(this);
-        AppManager.getInstance().appExit(0);
-        ControlManager.get().stopServer();
-    }
-
-    void reloadHome() {
-        Intent intent = new Intent(getApplicationContext(), HomeActivity.class);
-        intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        Bundle bundle = new Bundle();
-        bundle.putBoolean("useCache", true);
-        intent.putExtras(bundle);
-        HomeActivity.this.startActivity(intent);
     }
 
     private void refreshEmpty() {
-        initDoubanHome();
+        initHomeCatalog();
     }
-
-    private void tvNameAnimation()
-    {
-        AlphaAnimation blinkAnimation = new AlphaAnimation(0.0f, 1.0f);
-        blinkAnimation.setDuration(500);
-        blinkAnimation.setStartOffset(20);
-        blinkAnimation.setRepeatMode(Animation.REVERSE);
-        blinkAnimation.setRepeatCount(Animation.INFINITE);
-        tvName.startAnimation(blinkAnimation);
-    }
-//    public void onClick(View v) {
-//        FastClickCheckUtil.check(v);
-//        if (v.getId() == R.id.tvFind) {
-//            jumpActivity(SearchActivity.class);
-//        } else if (v.getId() == R.id.tvMenu) {
-//            jumpActivity(SettingActivity.class);
-//        }
-//    }
-
 }

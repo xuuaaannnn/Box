@@ -38,7 +38,7 @@ public class HistoryAdapter extends BaseQuickAdapter<VodInfo, BaseViewHolder> {
         }
 
         TextView tvYear = helper.getView(R.id.tvYear);
-        tvYear.setText(ApiConfig.get().getSource(item.sourceKey).getName());
+        tvYear.setVisibility(View.GONE);
         /*if (item.year <= 0) {
             tvYear.setVisibility(View.GONE);
         } else {

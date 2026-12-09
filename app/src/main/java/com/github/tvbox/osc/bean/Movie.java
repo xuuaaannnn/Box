@@ -62,6 +62,7 @@ public class Movie implements Serializable {
         @XStreamAlias("des")
         public String des;// <![CDATA[权来]
         public String sourceKey;
+        public transient int matchedSourceCount = 1;
         @XStreamAlias("tag")
         public String tag;
 

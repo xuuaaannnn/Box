@@ -48,6 +48,7 @@ public final class SearchSessionController {
         void onInitialFlush(List<Movie.Video> rankedBatch);
         void onLateAppend(List<Movie.Video> additionalItems);
         void onAllFinished(boolean anyResultsDelivered);
+        default void onSourceCountsUpdated() {}
     }
 
     public interface TokenListener {
@@ -190,11 +191,18 @@ public final class SearchSessionController {
         }
 
         List<Movie.Video> newForFeed = new ArrayList<>();
+        boolean countsChanged = false;
         if (deduplicateMode && aggregator != null) {
             for (Movie.Video video : validItems) {
                 if (aggregator.add(video)) {
+                    video.matchedSourceCount = 1;
                     newForFeed.add(video);
+                } else {
+                    countsChanged = true;
                 }
+            }
+            if (countsChanged) {
+                syncDedupSourceCounts();
             }
         } else {
             for (Movie.Video video : validItems) {
@@ -221,6 +229,8 @@ public final class SearchSessionController {
                 } else {
                     deliverInitialBatch(newForFeed, listener);
                 }
+            } else if (countsChanged && deliveredAny && listener != null) {
+                listener.onSourceCountsUpdated();
             }
         } else {
             if (!deduplicateMode) {
@@ -350,6 +360,7 @@ public final class SearchSessionController {
             if (groups.isEmpty()) return;
             batch = new ArrayList<>(groups.size());
             for (SearchAggregator.Group<Movie.Video> group : groups) {
+                group.primary.matchedSourceCount = group.sourceCount();
                 batch.add(group.primary);
             }
         } else {
@@ -375,6 +386,16 @@ public final class SearchSessionController {
                 return Double.compare(scoreB, scoreA);
             }
         });
+    }
+
+    private void syncDedupSourceCounts() {
+        if (aggregator == null) return;
+        for (SearchAggregator.Group<Movie.Video> group : aggregator.rankedGroups()) {
+            int count = group.sourceCount();
+            for (Movie.Video item : group.alternatives) {
+                item.matchedSourceCount = count;
+            }
+        }
     }
 
     private void deliverInitialBatch(List<Movie.Video> batch, ResultListener listener) {

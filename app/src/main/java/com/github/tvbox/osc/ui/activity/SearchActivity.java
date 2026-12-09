@@ -100,6 +100,7 @@ public class SearchActivity extends BaseActivity {
     private CustomEditText etSearch;
     private TextView tvSearch;
     private TextView tvClear;
+    private TextView btnRemoteInput;
     private SearchKeyboard keyboard;
     private TextView tvAddress;
     private ImageView ivQRCode;
@@ -196,6 +197,7 @@ public class SearchActivity extends BaseActivity {
         tv_history = findViewById(R.id.tv_history);
         clearHistory = findViewById(R.id.clear_history);
         tvClear = findViewById(R.id.tvClear);
+        btnRemoteInput = findViewById(R.id.btnRemoteInput);
         tvAddress = findViewById(R.id.tvAddress);
         ivQRCode = findViewById(R.id.ivQRCode);
         mGridView = findViewById(R.id.mGridView);
@@ -246,10 +248,9 @@ public class SearchActivity extends BaseActivity {
             }
         });
         mGridView.setHasFixedSize(true);
-        // lite
-        if (Hawk.get(HawkConfig.SEARCH_VIEW, 0) == 0)
+        // Default to modern poster grid (1) unless user explicitly chose lite text list (0)
+        if (Hawk.get(HawkConfig.SEARCH_VIEW, 1) == 0)
             mGridView.setLayoutManager(new V7LinearLayoutManager(this.mContext, 1, false));
-            // with preview
         else
             mGridView.setLayoutManager(new V7GridLayoutManager(this.mContext, 4));
         searchAdapter = new SearchAdapter();
@@ -378,6 +379,13 @@ public class SearchActivity extends BaseActivity {
             initSearchHistory();
         });
 
+        if (btnRemoteInput != null) {
+            btnRemoteInput.setOnClickListener(v -> {
+                FastClickCheckUtil.check(v);
+                new RemoteDialog(mContext).show();
+            });
+        }
+
         keyboard.setOnSearchKeyListener(new SearchKeyboard.OnSearchKeyListener() {
             @Override
             public void onSearchKey(int pos, String key) {
@@ -385,20 +393,25 @@ public class SearchActivity extends BaseActivity {
                     String text = etSearch.getText().toString().trim();
                     text += key;
                     etSearch.setText(text);
-                } else if (pos == 1) {
+                } else if (pos == 0) {
+                    // 退格
                     String text = etSearch.getText().toString().trim();
                     if (text.length() > 0) {
                         text = text.substring(0, text.length() - 1);
                         etSearch.setText(text);
                     }
-                } else if (pos == 0) {
-                    RemoteDialog remoteDialog = new RemoteDialog(mContext);
-                    remoteDialog.show();
+                } else if (pos == 1) {
+                    // 清空
+                    etSearch.setText("");
+                    wordAdapter.setNewData(hots);
+                    mGridViewWord.smoothScrollToPosition(0);
+                    tHotSearchText.setText("热门搜索");
+                    cancel();
                 }
             }
         });
         setLoadSir(llLayout);
-        this.sKey = (String) SettingsUtil.hkGet(HawkConfig.SEARCH_FILTER_KEY, "");
+        this.sKey = "";
         String string;
         if (TextUtils.isEmpty(this.sKey)) {
             string = "全局搜索";
@@ -755,6 +768,10 @@ public class SearchActivity extends BaseActivity {
         Intent intent = getIntent();
         if (intent != null && intent.hasExtra("title")) {
             String title = intent.getStringExtra("title");
+            if (!TextUtils.isEmpty(title)) {
+                suppressRecOnce = true;
+                etSearch.setText(title);
+            }
             showLoading();
             if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
                 Bundle bundle = new Bundle();
@@ -883,12 +900,12 @@ public class SearchActivity extends BaseActivity {
             return;
         }
 
-        long reqId = searchController.start(title, siteKey, false, null, null,
+        long reqId = searchController.start(title, siteKey, true, null, null,
                 (key, query, requestId) -> sourceViewModel.getSearch(key, query, requestId),
                 new SearchSessionController.ResultListener() {
                     @Override
                     public void onValidSourceItems(List<Movie.Video> validItems) {
-                        // SearchActivity renders items via initial flush and late append.
+                        // SearchActivity renders deduplicated titles via initial flush and late append.
                     }
 
                     @Override
@@ -899,6 +916,14 @@ public class SearchActivity extends BaseActivity {
                     @Override
                     public void onLateAppend(List<Movie.Video> additionalItems) {
                         searchAdapter.addData(additionalItems);
+                    }
+
+                    @Override
+                    public void onSourceCountsUpdated() {
+                        int count = searchAdapter.getData().size();
+                        if (count > 0) {
+                            searchAdapter.notifyItemRangeChanged(0, count, SearchAdapter.PAYLOAD_SOURCE_COUNT);
+                        }
                     }
 
                     @Override

@@ -26,10 +26,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
 import androidx.fragment.app.FragmentContainerView;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
+import androidx.recyclerview.widget.DiffUtil;
 
 import com.blankj.utilcode.util.ServiceUtils;
 import com.blankj.utilcode.util.ToastUtils;
@@ -48,12 +50,14 @@ import com.github.tvbox.osc.core.vod.EpisodeGroupPartitioner;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.server.PlayService;
+import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
 import com.github.tvbox.osc.ui.adapter.SeriesAdapter;
 import com.github.tvbox.osc.ui.adapter.SeriesFlagAdapter;
 import com.github.tvbox.osc.ui.adapter.SeriesGroupAdapter;
 import com.github.tvbox.osc.ui.dialog.DescDialog;
 import com.github.tvbox.osc.ui.dialog.PushDialog;
 import com.github.tvbox.osc.ui.dialog.QuickSearchDialog;
+import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.ui.fragment.PlayFragment;
 import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
@@ -113,6 +117,7 @@ public class DetailActivity extends BaseActivity {
     private TextView tvPush;
     private TextView tvQuickSearch;
     private TextView tvCollect;
+    private TextView tvMore;
     private TvRecyclerView mGridViewFlag;
     private TvRecyclerView mGridView;
     private TvRecyclerView mSeriesGroupView;
@@ -257,6 +262,7 @@ public class DetailActivity extends BaseActivity {
         tvPush = findViewById(R.id.tvPush);
         tvCollect = findViewById(R.id.tvCollect);
         tvQuickSearch = findViewById(R.id.tvQuickSearch);
+        tvMore = findViewById(R.id.tvMore);
         View.OnFocusChangeListener actionFocusListener = new View.OnFocusChangeListener() {
             private long lastFocusAt = 0L;
 
@@ -271,10 +277,10 @@ public class DetailActivity extends BaseActivity {
         };
         tvPlay.setOnFocusChangeListener(actionFocusListener);
         tvQuickSearch.setOnFocusChangeListener(actionFocusListener);
-        tvSort.setOnFocusChangeListener(actionFocusListener);
-        tvPush.setOnFocusChangeListener(actionFocusListener);
-        tvDesc.setOnFocusChangeListener(actionFocusListener);
         tvCollect.setOnFocusChangeListener(actionFocusListener);
+        if (tvMore != null) {
+            tvMore.setOnFocusChangeListener(actionFocusListener);
+        }
         tvPlayUrl = findViewById(R.id.tvPlayUrl);
         mEmptyPlayList = findViewById(R.id.mEmptyPlaylist);
         mGridView = findViewById(R.id.mGridView);
@@ -293,12 +299,13 @@ public class DetailActivity extends BaseActivity {
             playFragment = new PlayFragment();
             getSupportFragmentManager().beginTransaction().add(R.id.previewPlayer, playFragment).commit();
             getSupportFragmentManager().beginTransaction().show(playFragment).commitAllowingStateLoss();
-            tvPlay.setText(getString(R.string.det_expand));
-            tvPlay.setVisibility(View.GONE);
-        } else {
+            tvPlay.setText("▶ 全屏播放");
             tvPlay.setVisibility(View.VISIBLE);
-            tvPlay.requestFocus();
+        } else {
+            tvPlay.setText("▶ 立即播放");
+            tvPlay.setVisibility(View.VISIBLE);
         }
+        tvPlay.requestFocus();
 
         mSeriesGroupView = findViewById(R.id.mSeriesGroupView);
         mSeriesGroupView.setHasFixedSize(true);
@@ -422,13 +429,15 @@ public class DetailActivity extends BaseActivity {
         tvPlayUrl.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                //获取剪切板管理器
-                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                //设置内容到剪切板
-                cm.setPrimaryClip(ClipData.newPlainText(null, vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.getplayIndex()).url));
-                Toast.makeText(DetailActivity.this, getString(R.string.det_url), Toast.LENGTH_SHORT).show();
+                copyCurrentPlayUrl();
             }
         });
+        if (tvMore != null) {
+            tvMore.setOnClickListener(v -> {
+                FastClickCheckUtil.check(v);
+                showMoreActionsDialog();
+            });
+        }
         mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
             @Override
             public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
@@ -638,6 +647,7 @@ public class DetailActivity extends BaseActivity {
             seriesGroupList.get(vodInfo.playGroup).selected = true;
             seriesGroupAdapter.setNewData(seriesGroupList);
             seriesAdapter.setNewData(uu.get(vodInfo.playGroup));
+            updatePlaylistSectionVisibility();
 
             mGridView.postDelayed(() -> {
                 mGridView.scrollToPosition(vodInfo.playIndex);
@@ -656,10 +666,10 @@ public class DetailActivity extends BaseActivity {
             uu = new ArrayList<>();
         }
         for (EpisodeGroupPartitioner.Group<VodInfo.VodSeries> group : partition.groups) {
-            mSeriesGroupView.setVisibility(View.VISIBLE);
             arrayList.add(new VodSeriesGroup(group.label));
             uu.add(group.items);
         }
+        mSeriesGroupView.setVisibility(arrayList.size() > 1 ? View.VISIBLE : View.GONE);
         return arrayList;
     }
 
@@ -699,18 +709,14 @@ public class DetailActivity extends BaseActivity {
                     sourceKey = mVideo.sourceKey;
 
                     tvName.setText(mVideo.name);
-                    setTextShow(tvSite, getString(R.string.det_source), ApiConfig.get().getSource(firstsourceKey).getName());
-                    setTextShow(tvYear, getString(R.string.det_year), mVideo.year == 0 ? "" : String.valueOf(mVideo.year));
-                    setTextShow(tvArea, getString(R.string.det_area), mVideo.area);
-                    setTextShow(tvLang, getString(R.string.det_lang), mVideo.lang);
-                    if (!firstsourceKey.equals(sourceKey)) {
-                        setTextShow(tvType, getString(R.string.det_type), "[" + ApiConfig.get().getSource(sourceKey).getName() + "] 解析");
-                    } else {
-                        setTextShow(tvType, getString(R.string.det_type), mVideo.type);
-                    }
+                    tvSite.setVisibility(View.GONE);
+                    setMetaPlain(tvYear, mVideo.year == 0 ? "" : String.valueOf(mVideo.year));
+                    setMetaPlain(tvArea, mVideo.area);
+                    setMetaPlain(tvLang, mVideo.lang);
+                    setMetaPlain(tvType, mVideo.type);
                     setTextShow(tvActor, getString(R.string.det_actor), mVideo.actor);
                     setTextShow(tvDirector, getString(R.string.det_dir), mVideo.director);
-                    setTextShow(tvDes, getString(R.string.det_des), removeHtmlTag(mVideo.des));
+                    setTextShow(tvDes, "", removeHtmlTag(mVideo.des));
                     if (!TextUtils.isEmpty(mVideo.pic)) {
                         // takagen99 : Use Glide instead : Rounding Radius is in pixel
                         ImgUtil.loadDetail(mVideo.pic, ivThumb, 14);
@@ -769,18 +775,21 @@ public class DetailActivity extends BaseActivity {
                         mGridViewFlag.scrollToPosition(flagScrollTo);
 
                         refreshList();
+                        tvPlay.setVisibility(View.VISIBLE);
                         if (showPreview) {
                             jumpToPlay(true);
                             llPlayerFragmentContainer.setVisibility(View.VISIBLE);
                             llPlayerFragmentContainerBlock.setVisibility(View.VISIBLE);
-                            llPlayerFragmentContainerBlock.requestFocus();
+                            tvPlay.requestFocus();
                             toggleSubtitleTextSize();
+                        } else {
+                            tvPlay.requestFocus();
                         }
                     } else {
                         mGridViewFlag.setVisibility(View.GONE);
+                        mSeriesGroupView.setVisibility(View.GONE);
                         mGridView.setVisibility(View.GONE);
                         tvPlay.setVisibility(View.GONE);
-                        tvSort.setVisibility(View.GONE);
                         mEmptyPlayList.setVisibility(View.VISIBLE);
                     }
                 } else {
@@ -790,6 +799,114 @@ public class DetailActivity extends BaseActivity {
                 }
             }
         });
+    }
+
+    private void setMetaPlain(TextView view, String info) {
+        if (view == null) return;
+        if (info == null || info.trim().isEmpty()) {
+            view.setVisibility(View.GONE);
+            return;
+        }
+        view.setVisibility(View.VISIBLE);
+        view.setText(info.trim());
+    }
+
+    private void updatePlaylistSectionVisibility() {
+        if (vodInfo == null || vodInfo.seriesMap == null || vodInfo.seriesMap.isEmpty()) {
+            mGridViewFlag.setVisibility(View.GONE);
+            mSeriesGroupView.setVisibility(View.GONE);
+            mGridView.setVisibility(View.GONE);
+            return;
+        }
+        List<VodInfo.VodSeries> currentList = vodInfo.seriesMap.get(vodInfo.playFlag);
+        int epCount = currentList == null ? 0 : currentList.size();
+        int flagCount = vodInfo.seriesFlags == null ? 0 : vodInfo.seriesFlags.size();
+        int groupCount = seriesGroupAdapter == null ? 0 : seriesGroupAdapter.getData().size();
+
+        boolean showEpisodes = epCount > 1;
+        boolean showFlags = flagCount > 1 || (showEpisodes && flagCount > 0);
+        boolean showGroups = showEpisodes && groupCount > 1;
+
+        mGridViewFlag.setVisibility(showFlags ? View.VISIBLE : View.GONE);
+        mSeriesGroupView.setVisibility(showGroups ? View.VISIBLE : View.GONE);
+        mGridView.setVisibility(showEpisodes ? View.VISIBLE : View.GONE);
+    }
+
+    private void copyCurrentPlayUrl() {
+        try {
+            if (vodInfo == null || vodInfo.seriesMap == null || vodInfo.seriesMap.get(vodInfo.playFlag) == null) {
+                Toast.makeText(DetailActivity.this, "暂无可复制的播放地址", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String url = vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.getplayIndex()).url;
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText(null, url));
+            Toast.makeText(DetailActivity.this, getString(R.string.det_url), Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) {
+            Toast.makeText(DetailActivity.this, "暂无可复制的播放地址", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showMoreActionsDialog() {
+        final List<String> actions = new ArrayList<>();
+        final String ACTION_DESC = "查看完整简介";
+        final String ACTION_SORT = (vodInfo != null && vodInfo.reverseSort) ? "选集切换为正序" : "选集切换为倒序";
+        final String ACTION_PUSH = "推送到其他设备";
+        final String ACTION_COPY_URL = "复制当前播放地址";
+        String sourceName = "";
+        if (firstsourceKey != null && ApiConfig.get().getSource(firstsourceKey) != null) {
+            sourceName = ApiConfig.get().getSource(firstsourceKey).getName();
+        }
+        final String ACTION_SOURCE = sourceName.isEmpty() ? "" : ("当前源：" + sourceName + "（点击换源）");
+
+        actions.add(ACTION_DESC);
+        if (vodInfo != null && vodInfo.seriesMap != null && vodInfo.seriesMap.get(vodInfo.playFlag) != null
+                && vodInfo.seriesMap.get(vodInfo.playFlag).size() > 1) {
+            actions.add(ACTION_SORT);
+        }
+        actions.add(ACTION_PUSH);
+        actions.add(ACTION_COPY_URL);
+        if (!ACTION_SOURCE.isEmpty()) {
+            actions.add(ACTION_SOURCE);
+        }
+
+        SelectDialog<String> dialog = new SelectDialog<>(DetailActivity.this);
+        dialog.setTip("更多操作");
+        dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<String>() {
+            @Override
+            public void click(String value, int pos) {
+                dialog.dismiss();
+                if (ACTION_DESC.equals(value)) {
+                    DescDialog descDialog = new DescDialog(mContext);
+                    descDialog.setDescribe(mVideo == null ? "" : removeHtmlTag(mVideo.des));
+                    descDialog.show();
+                } else if (ACTION_SORT.equals(value)) {
+                    tvSort.performClick();
+                } else if (ACTION_PUSH.equals(value)) {
+                    new PushDialog(mContext).show();
+                } else if (ACTION_COPY_URL.equals(value)) {
+                    copyCurrentPlayUrl();
+                } else if (ACTION_SOURCE.equals(value)) {
+                    tvQuickSearch.performClick();
+                }
+            }
+
+            @Override
+            public String getDisplay(String val) {
+                return val;
+            }
+        }, new DiffUtil.ItemCallback<String>() {
+            @Override
+            public boolean areItemsTheSame(@NonNull String oldItem, @NonNull String newItem) {
+                return oldItem.equals(newItem);
+            }
+
+            @Override
+            public boolean areContentsTheSame(@NonNull String oldItem, @NonNull String newItem) {
+                return oldItem.equals(newItem);
+            }
+        }, actions, 0);
+        dialog.show();
     }
 
     private void updateSortButtonText() {
@@ -1178,7 +1295,11 @@ public class DetailActivity extends BaseActivity {
                 return;
             playFragment.getVodController().mProgressTop.setVisibility(View.INVISIBLE);
             toggleFullPreview();
-            mGridView.requestFocus();
+            if (mGridView.getVisibility() == View.VISIBLE) {
+                mGridView.requestFocus();
+            } else {
+                tvPlay.requestFocus();
+            }
             return;
         } else if (seriesSelect) {
             if (seriesFlagFocus != null && !seriesFlagFocus.isFocused()) {
@@ -1214,16 +1335,21 @@ public class DetailActivity extends BaseActivity {
         fullWindows = !fullWindows;
         llPlayerFragmentContainer.setLayoutParams(fullWindows ? windowsFull : windowsPreview);
         llPlayerFragmentContainerBlock.setVisibility(fullWindows ? View.GONE : View.VISIBLE);
-        mGridView.setVisibility(fullWindows ? View.GONE : View.VISIBLE);
-        mGridViewFlag.setVisibility(fullWindows ? View.GONE : View.VISIBLE);
+        if (fullWindows) {
+            mGridView.setVisibility(View.GONE);
+            mGridViewFlag.setVisibility(View.GONE);
+            mSeriesGroupView.setVisibility(View.GONE);
+        } else {
+            updatePlaylistSectionVisibility();
+        }
 
         // 全屏下禁用详情页几个按键的焦点 防止上键跑过来 : Disable buttons when full window
         tvPlay.setFocusable(!fullWindows);
-        tvSort.setFocusable(!fullWindows);
-        tvPush.setFocusable(!fullWindows);
-        tvDesc.setFocusable(!fullWindows);
         tvCollect.setFocusable(!fullWindows);
         tvQuickSearch.setFocusable(!fullWindows);
+        if (tvMore != null) {
+            tvMore.setFocusable(!fullWindows);
+        }
         toggleSubtitleTextSize();
 
         // Hide navbar only when video playing on full window, else show navbar

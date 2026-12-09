@@ -14,9 +14,12 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.base.BaseLazyFragment;
+import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.player.thirdparty.Kodi;
 import com.github.tvbox.osc.player.thirdparty.MXPlayer;
 import com.github.tvbox.osc.player.thirdparty.ReexPlayer;
+import com.github.tvbox.osc.ui.activity.AppsActivity;
+import com.github.tvbox.osc.ui.activity.DriveActivity;
 import com.github.tvbox.osc.ui.activity.SettingActivity;
 import com.github.tvbox.osc.ui.adapter.ApiHistoryDialogAdapter;
 import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
@@ -27,14 +30,18 @@ import com.github.tvbox.osc.ui.dialog.BackupDialog;
 import com.github.tvbox.osc.ui.dialog.HomeIconDialog;
 import com.github.tvbox.osc.ui.dialog.MediaSettingDialog;
 import com.github.tvbox.osc.ui.dialog.ResetDialog;
+import com.github.tvbox.osc.ui.dialog.SearchCheckboxDialog;
 import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.ui.dialog.XWalkInitDialog;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.FeatureFlags;
+import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.HistoryHelper;
+import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.PlayerHelper;
+import com.github.tvbox.osc.util.SearchHelper;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.FileCallback;
 import com.lzy.okgo.model.Progress;
@@ -47,6 +54,8 @@ import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 
 import okhttp3.HttpUrl;
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
@@ -126,13 +135,58 @@ public class ModelSettingFragment extends BaseLazyFragment {
         if (!FeatureFlags.isXWalkEnabled()) Hawk.put(HawkConfig.PARSE_WEBVIEW, true);
         tvParseWebView.setText(Hawk.get(HawkConfig.PARSE_WEBVIEW, true) ? "系统自带" : "XWalkView");
         tvSearchView = findViewById(R.id.tvSearchView);
-        tvSearchView.setText(getSearchView(Hawk.get(HawkConfig.SEARCH_VIEW, 0)));
+        tvSearchView.setText(getSearchView(Hawk.get(HawkConfig.SEARCH_VIEW, 1)));
         tvDns = findViewById(R.id.tvDns);
         tvDns.setText(OkGoHelper.dnsHttpsList.get(Hawk.get(HawkConfig.DOH_URL, 0)));
         tvHomeDefaultShow = findViewById(R.id.tvHomeDefaultShow);
         tvHomeDefaultShow.setText(Hawk.get(HawkConfig.HOME_DEFAULT_SHOW, false) ? "开启" : "关闭");
 
         findViewById(R.id.llHomeRec).requestFocus();
+
+        findViewById(R.id.btnSettingSources).setOnClickListener(v -> {
+            FastClickCheckUtil.check(v);
+            List<SourceBean> allSources = ApiConfig.get().getSourceBeanList();
+            List<SourceBean> searchable = new ArrayList<>();
+            for (SourceBean sb : allSources) {
+                if (sb.isSearchable()) searchable.add(sb);
+            }
+            if (searchable.isEmpty()) {
+                Toast.makeText(mContext, "暂无可配置的搜索站点", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            HashMap<String, String> checked = SearchHelper.getSourcesForSearch();
+            new SearchCheckboxDialog(mActivity, searchable, checked).show();
+        });
+        findViewById(R.id.btnSettingClearCache).setOnClickListener(v -> {
+            FastClickCheckUtil.check(v);
+            new androidx.appcompat.app.AlertDialog.Builder(mActivity)
+                    .setTitle("清理缓存")
+                    .setMessage("确认清理本地缓存并重新加载配置？")
+                    .setPositiveButton("确定", (dialog, which) -> {
+                        FileUtils.recursiveDelete(mActivity.getCacheDir());
+                        FileUtils.recursiveDelete(mActivity.getExternalCacheDir());
+                        String jarUrl = ApiConfig.get().getSpider();
+                        if (jarUrl != null && !jarUrl.isEmpty()) {
+                            File cspJar = new File(FileUtils.getFilePath() + "/csp/" + MD5.string2MD5(jarUrl) + ".jar");
+                            if (cspJar.exists()) {
+                                FileUtils.deleteFile(cspJar);
+                            }
+                            ApiConfig.get().clearJarLoader();
+                        }
+                        Toast.makeText(mActivity, getString(R.string.hm_cache_del), Toast.LENGTH_SHORT).show();
+                        reloadActivity();
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
+        findViewById(R.id.btnSettingDrive).setOnClickListener(v -> {
+            FastClickCheckUtil.check(v);
+            jumpActivity(DriveActivity.class);
+        });
+        findViewById(R.id.btnSettingApps).setOnClickListener(v -> {
+            FastClickCheckUtil.check(v);
+            jumpActivity(AppsActivity.class);
+        });
 
         findViewById(R.id.llDebug).setOnClickListener(new View.OnClickListener() {
             @Override
@@ -652,6 +706,7 @@ public class ModelSettingFragment extends BaseLazyFragment {
                     public void click(Integer value, int pos) {
                         Hawk.put(HawkConfig.HOME_LOCALE, value);
                         tvLocale.setText(getLocaleView(value));
+                        dialog.dismiss();
                     }
 
                     @Override
@@ -703,6 +758,7 @@ public class ModelSettingFragment extends BaseLazyFragment {
                     public void click(Integer value, int pos) {
                         Hawk.put(HawkConfig.THEME_SELECT, value);
                         tvTheme.setText(getThemeView(value));
+                        dialog.dismiss();
                     }
 
                     @Override

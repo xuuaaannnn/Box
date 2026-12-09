@@ -48,22 +48,12 @@ public class HomeHotVodAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHol
             tvDel.setVisibility(View.GONE);
         }
 
-        // check if set as last watched
         TextView tvYear = helper.getView(R.id.tvYear);
-        String displayYear = tvYearValue;
-        if (Hawk.get(HawkConfig.HOME_REC, 0) == 2) {
-            SourceBean source = ApiConfig.get().getSource(item.sourceKey);
-            if (source != null) {
-                displayYear = source.getName();
-            } else {
-                displayYear = "搜";
-            }
-        }
-        if (TextUtils.isEmpty(displayYear)) {
+        if (TextUtils.isEmpty(tvYearValue)) {
             tvYear.setVisibility(View.GONE);
         } else {
             tvYear.setVisibility(View.VISIBLE);
-            tvYear.setText(displayYear);
+            tvYear.setText(tvYearValue);
         }
         TextView tvRate = helper.getView(R.id.tvNote);
         if (item.note == null || item.note.isEmpty()) {
