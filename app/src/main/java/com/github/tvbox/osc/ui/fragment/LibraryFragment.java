@@ -15,7 +15,6 @@ import com.github.tvbox.osc.cache.VodCollect;
 import com.github.tvbox.osc.core.search.TitleNormalizer;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
-import com.github.tvbox.osc.ui.activity.DriveActivity;
 import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.activity.PushActivity;
 import com.github.tvbox.osc.ui.activity.SearchActivity;
@@ -45,7 +44,6 @@ public class LibraryFragment extends BaseLazyFragment {
     private TextView tabCollect;
     private TextView btnManage;
     private TextView btnClear;
-    private TextView btnDrive;
     private TextView btnPush;
     private TvRecyclerView rvGrid;
     private TextView tvEmpty;
@@ -70,7 +68,6 @@ public class LibraryFragment extends BaseLazyFragment {
         tabCollect = findViewById(R.id.tabCollect);
         btnManage = findViewById(R.id.btnLibManage);
         btnClear = findViewById(R.id.btnLibClear);
-        btnDrive = findViewById(R.id.btnLibDrive);
         btnPush = findViewById(R.id.btnLibPush);
         rvGrid = findViewById(R.id.rvLibraryGrid);
         tvEmpty = findViewById(R.id.tvLibraryEmpty);
@@ -164,13 +161,9 @@ public class LibraryFragment extends BaseLazyFragment {
             refreshCurrentSection();
         });
         btnClear.setOnClickListener(v -> {
-            ConfirmClearDialog dialog = new ConfirmClearDialog(mContext, showCollect ? "Collect" : "History");
-            dialog.setOnDismissListener(d -> refreshCurrentSection());
+            ConfirmClearDialog dialog = new ConfirmClearDialog(
+                    mContext, showCollect ? "Collect" : "History", this::refreshCurrentSection);
             dialog.show();
-        });
-        btnDrive.setOnClickListener(v -> {
-            FastClickCheckUtil.check(v);
-            jumpActivity(DriveActivity.class);
         });
         btnPush.setOnClickListener(v -> {
             FastClickCheckUtil.check(v);

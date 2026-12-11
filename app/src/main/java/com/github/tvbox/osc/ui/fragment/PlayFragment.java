@@ -69,7 +69,6 @@ public class PlayFragment extends BaseLazyFragment {
                         && mActivity != null
                         && mActivity.isInPictureInPictureMode();
             }
-            @Override public boolean stopThunderHardOnDestroy() { return true; }
             @Override public void onFatalPlaybackError(String err) {
                 // Keep DetailActivity alive when embedded preview fails.
             }
@@ -88,7 +87,6 @@ public class PlayFragment extends BaseLazyFragment {
                 findViewById(R.id.play_load_tip),
                 findViewById(R.id.play_loading),
                 findViewById(R.id.play_load_error),
-                findViewById(R.id.danmaku),
                 sourceViewModel);
     }
 

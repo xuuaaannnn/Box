@@ -33,7 +33,6 @@ import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
-import com.github.tvbox.osc.bean.IJKCode;
 import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.core.playback.PlaybackContinuityRules;
@@ -48,7 +47,6 @@ import com.github.tvbox.osc.ui.adapter.ParseAdapter;
 import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
 import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
-import com.github.tvbox.osc.util.FeatureFlags;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.PlayerHelper;
 import com.github.tvbox.osc.util.ScreenUtils;
@@ -62,7 +60,6 @@ import org.greenrobot.eventbus.EventBus;
 import org.jetbrains.annotations.NotNull;
 import org.json.JSONException;
 import org.json.JSONObject;
-import org.xwalk.core.XWalkView;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -145,7 +142,6 @@ public class VodController extends BaseController {
                         if (((BaseActivity) mActivity).supportsTouch()) {
                             mBack.setVisibility(VISIBLE);
                         }
-                        updateDanmuBtn();
                         showLockView();
 
                         if (isKeyUp) {
@@ -214,7 +210,6 @@ public class VodController extends BaseController {
                                         mBottomRoot.clearAnimation();
                                     }
                                 });
-                        mDanmuSetting.setVisibility(GONE);
                         mBack.setVisibility(GONE);
                         mLockView.setVisibility(GONE);
                         break;
@@ -263,10 +258,6 @@ public class VodController extends BaseController {
     // center BACK button
     LinearLayout mBack;
 
-    LinearLayout mDanmuSetting;
-
-    private boolean hasDanmu = false;
-
     //center LOCK button    
     private boolean isLock = false;
     ImageView mLockView;
@@ -312,7 +303,6 @@ public class VodController extends BaseController {
     LinearLayout mPlayerBtn;
     ImageView mPlayerImg;
     TextView mPlayerTxt;
-    TextView mPlayerIJKBtn;
     LinearLayout mSubtitleBtn;
 
     public SimpleSubtitleView mSubtitleView;
@@ -385,7 +375,6 @@ public class VodController extends BaseController {
 
         // center back button
         mBack = findViewById(R.id.tvBackButton);
-        mDanmuSetting = findViewById(R.id.ll_danmu_setting);
 
         // center lock button
         mLockView = findViewById(R.id.tv_lock);
@@ -421,7 +410,6 @@ public class VodController extends BaseController {
         mPlayerBtn = findViewById(R.id.play_player);
         mPlayerImg = findViewById(R.id.play_player_img);
         mPlayerTxt = findViewById(R.id.play_player_txt);
-        mPlayerIJKBtn = findViewById(R.id.play_ijk);
 
         mSubtitleBtn = findViewById(R.id.play_subtitle);
         mSubtitleView = findViewById(R.id.subtitle_view);
@@ -441,7 +429,6 @@ public class VodController extends BaseController {
         mTopRoot.setVisibility(INVISIBLE);
         mBottomRoot.setVisibility(INVISIBLE);
         mBack.setVisibility(INVISIBLE);
-        mDanmuSetting.setVisibility(INVISIBLE);
 
         // initialize subtitle
         initSubtitleInfo();
@@ -747,12 +734,8 @@ public class VodController extends BaseController {
                 try {
                     int currentPlayer = mPlayerConfig.getInt("pl");
                     ArrayList<Integer> players = new ArrayList<>();
-                    players.add(0);  // System
-                    players.add(1);  // IJK
                     players.add(2);  // Exo
-                    if (FeatureFlags.isAliPlayerEnabled()) {
-                        players.add(3);  // Ali
-                    }
+                    players.add(0);  // System
                     if (mxPlayerExist) {
                         players.add(10);
                     }
@@ -800,35 +783,6 @@ public class VodController extends BaseController {
                 } catch (JSONException e) {
                     e.printStackTrace();
                 }
-            }
-        });
-        // Button : IJK select software or hardware decoding --------------------
-        mPlayerIJKBtn.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                try {
-                    String ijk = mPlayerConfig.getString("ijk");
-                    List<IJKCode> codecs = ApiConfig.get().getIjkCodes();
-                    if (codecs == null || codecs.isEmpty()) return;
-                    for (int i = 0; i < codecs.size(); i++) {
-                        if (ijk.equals(codecs.get(i).getName())) {
-                            if (i >= codecs.size() - 1)
-                                ijk = codecs.get(0).getName();
-                            else {
-                                ijk = codecs.get(i + 1).getName();
-                            }
-                            break;
-                        }
-                    }
-                    mPlayerConfig.put("ijk", ijk);
-                    updatePlayerCfgView();
-                    listener.updatePlayerCfg();
-                    listener.replay(false);
-                    // hideBottom();
-                } catch (JSONException e) {
-                    e.printStackTrace();
-                }
-                mPlayerIJKBtn.requestFocus();
             }
         });
         // Button : Subtitle selection ----------------------------------------
@@ -1018,7 +972,6 @@ public class VodController extends BaseController {
                     mBack.setVisibility(GONE);
                     mLockView.setVisibility(GONE);
                     mProgressTop.setVisibility(GONE);
-                    mDanmuSetting.setVisibility(GONE);
                     mHandler.removeCallbacks(mHideBottomRunnable);
                     if (mActivity != null) {
                         if (mActivity.getClass().getSimpleName().equals("DetailActivity")) {
@@ -1045,10 +998,6 @@ public class VodController extends BaseController {
                 hideBottom();
                 //Toast.makeText(getContext(), "点击显示网速 播放进度 时间", Toast.LENGTH_SHORT).show();
             }
-        });
-
-        mDanmuSetting.setOnClickListener(view -> {
-            listener.showDanmuSetting();
         });
 
     }
@@ -1106,12 +1055,10 @@ public class VodController extends BaseController {
 
     void updatePlayerCfgView() {
         try {
-            int playerType = mPlayerConfig.getInt("pl");
+            int playerType = mPlayerConfig.optInt("pl", PlayerHelper.PLAYER_EXO);
             mPlayerTxt.setText(PlayerHelper.getPlayerName(playerType));
-            mPlayerScaleTxt.setText(PlayerHelper.getScaleName(mPlayerConfig.getInt("sc")));
-            mPlayerIJKBtn.setText(mPlayerConfig.getString("ijk"));
-            mPlayerIJKBtn.setVisibility(playerType == 1 ? VISIBLE : GONE);
-            mFFwdTxt.setText("x" + mPlayerConfig.getDouble("sp"));
+            mPlayerScaleTxt.setText(PlayerHelper.getScaleName(mPlayerConfig.optInt("sc", 0)));
+            mFFwdTxt.setText("x" + mPlayerConfig.optDouble("sp", 1.0));
             mPlayerTimeStartBtn.setText(PlayerUtils.stringForTime(mPlayerConfig.getInt("st") * 1000));
             mPlayerTimeSkipBtn.setText(PlayerUtils.stringForTime(mPlayerConfig.getInt("et") * 1000));
             mPlayerTimeStepBtn.setText(Hawk.get(HawkConfig.PLAY_TIME_STEP, 5) + "s");
@@ -1154,8 +1101,6 @@ public class VodController extends BaseController {
         void selectAudioTrack();
 
         void openVideo();
-
-        void showDanmuSetting();
 
         void selectEpisode();
 
@@ -1697,48 +1642,4 @@ public class VodController extends BaseController {
         }
         return false;
     }
-
-    public void updateDanmuBtn(){
-        if(hasDanmu){
-            mDanmuSetting.setVisibility(VISIBLE);
-        }else{
-            mDanmuSetting.setVisibility(GONE);
-        }
-    }
-
-    public void setHasDanmu(boolean hasDanmu){
-        this.hasDanmu = hasDanmu;
-    }
-
-    public void evaluateScript(SourceBean sourceBean,String url, WebView web_view, XWalkView xWalk_view){
-        String clickSelector = sourceBean.getClickSelector().trim();
-        clickSelector=clickSelector.isEmpty()?VideoParseRuler.getHostScript(url):clickSelector;
-        if (!clickSelector.isEmpty()) {
-            String selector;
-            if (clickSelector.contains(";") && !clickSelector.endsWith(";")) {
-                String[] parts = clickSelector.split(";", 2);
-                if (!url.contains(parts[0])) {
-                    return;
-                }
-                selector = parts[1].trim();
-            } else {
-                selector = clickSelector.trim();
-            }
-            // 构造点击的 JS 代码
-            String js = selector;
-//            if(!selector.contains("click()"))js+=".click();";
-            if(web_view!=null){
-                //4.4以上才支持这种写法
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                    web_view.evaluateJavascript(js, null);
-                } else {
-                    web_view.loadUrl("javascript:" + js);
-                }
-            }
-            if(xWalk_view!=null){
-                //4.0+开始全部支持这种写法
-                xWalk_view.evaluateJavascript(js, null);
-            }
-        }
-    }	    
 }

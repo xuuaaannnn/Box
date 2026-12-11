@@ -1,9 +1,7 @@
 package com.github.tvbox.osc.util;
 
 import com.github.catvod.crawler.JarLoader;
-import com.github.catvod.crawler.JsLoader;
 import com.github.catvod.crawler.Spider;
-import com.github.catvod.crawler.python.IPyLoader;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.core.source.SourceProxyRouter;
@@ -29,22 +27,13 @@ public final class SourceRuntimeRegistry {
         return activeSourceKey;
     }
 
-    public static Spider resolveSpider(SourceBean sourceBean, JsLoader jsLoader,
-                                       IPyLoader pythonLoader, JarLoader jarLoader) {
+    public static Spider resolveSpider(SourceBean sourceBean, JarLoader jarLoader) {
         if (sourceBean == null) return null;
         markActiveSource(sourceBean.getKey());
-        SourceProxyRouter.RuntimeKind kind = SourceProxyRouter.runtimeForApi(sourceBean.getApi());
-        if (kind == SourceProxyRouter.RuntimeKind.JS) {
-            return jsLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
-        }
-        if (kind == SourceProxyRouter.RuntimeKind.PYTHON) {
-            return pythonLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt());
-        }
         return jarLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
     }
 
-    public static Object[] dispatchLocalProxy(Map<String, String> params, ApiConfig config,
-                                              JsLoader jsLoader, IPyLoader pythonLoader, JarLoader jarLoader) {
+    public static Object[] dispatchLocalProxy(Map<String, String> params, ApiConfig config, JarLoader jarLoader) {
         SourceBean home = config == null ? null : config.getHomeSourceBean();
         String homeKey = home == null ? "" : home.getKey();
         SourceProxyRouter.RouteDecision decision = SourceProxyRouter.route(
@@ -56,12 +45,6 @@ public final class SourceRuntimeRegistry {
                 activeSourceKey,
                 homeKey
         );
-        if (decision.runtime == SourceProxyRouter.RuntimeKind.JS) {
-            return jsLoader.proxyInvoke(params, decision.sourceKey);
-        }
-        if (decision.runtime == SourceProxyRouter.RuntimeKind.PYTHON) {
-            return pythonLoader.proxyInvoke(params);
-        }
         SourceBean target = (config != null && decision.sourceKey.length() > 0)
                 ? config.getSource(decision.sourceKey) : null;
         String jarKey = null;

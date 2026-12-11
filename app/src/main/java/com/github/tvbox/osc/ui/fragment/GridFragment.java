@@ -22,7 +22,6 @@ import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.MovieSort;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
-import com.github.tvbox.osc.ui.activity.FastSearchActivity;
 import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.activity.SearchActivity;
 import com.github.tvbox.osc.ui.adapter.GridAdapter;
@@ -273,11 +272,7 @@ public class GridFragment extends BaseLazyFragment {
                         }
                     } else {
                         if (video.id == null || video.id.isEmpty() || video.id.startsWith("msearch:")) {
-                            if(Hawk.get(HawkConfig.FAST_SEARCH_MODE, false) && enableFastSearch()){
-                                jumpActivity(FastSearchActivity.class, bundle);
-                            }else {
-                                jumpActivity(SearchActivity.class, bundle);
-                            }
+                            jumpActivity(SearchActivity.class, bundle);
                         } else {
                             jumpActivity(DetailActivity.class, bundle);
                         }
@@ -286,7 +281,6 @@ public class GridFragment extends BaseLazyFragment {
                 }
             }
         });
-        // takagen99 : Long Press to Fast Search
         gridAdapter.setOnItemLongClickListener(new BaseQuickAdapter.OnItemLongClickListener() {
             @Override
             public boolean onItemLongClick(BaseQuickAdapter adapter, View view, int position) {
@@ -297,7 +291,7 @@ public class GridFragment extends BaseLazyFragment {
                     bundle.putString("id", video.id);
                     bundle.putString("sourceKey", video.sourceKey);
                     bundle.putString("title", video.name);
-                    jumpActivity(FastSearchActivity.class, bundle);
+                    jumpActivity(SearchActivity.class, bundle);
                 }
                 return true;
             }

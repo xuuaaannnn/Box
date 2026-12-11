@@ -14,7 +14,6 @@
     android:paddingTop="10mm"
     android:paddingRight="16mm"
     android:paddingBottom="10mm"
-    android:text="@{name}"
     android:textColor="@color/cinema_btn_text_selector"
     android:textSize="17mm"
     tools:text="Option" />

@@ -27,10 +27,7 @@
 package com.github.tvbox.osc.subtitle.model;
 
 import com.github.tvbox.osc.subtitle.format.FormatASS;
-import com.github.tvbox.osc.subtitle.format.FormatSCC;
 import com.github.tvbox.osc.subtitle.format.FormatSRT;
-import com.github.tvbox.osc.subtitle.format.FormatSTL;
-import com.github.tvbox.osc.subtitle.format.FormatTTML;
 
 import java.util.Hashtable;
 import java.util.Iterator;
@@ -108,29 +105,6 @@ public class TimedTextObject {
      */
     public String[] toASS() {
         return new FormatASS().toFile(this);
-    }
-
-    /**
-     * Method to generate the .STL file
-     */
-    public byte[] toSTL() {
-        return new FormatSTL().toFile(this);
-    }
-
-    /**
-     * Method to generate the .SCC file
-     * @return
-     */
-    public String[] toSCC() {
-        return new FormatSCC().toFile(this);
-    }
-
-    /**
-     * Method to generate the .XML file
-     * @return
-     */
-    public String[] toTTML() {
-        return new FormatTTML().toFile(this);
     }
 
     /*

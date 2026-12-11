@@ -90,22 +90,6 @@
             android:textSize="@dimen/cinema_text_chip" />
 
         <TextView
-            android:id="@+id/btnLibDrive"
-            android:layout_width="wrap_content"
-            android:layout_height="@dimen/cinema_chip_h"
-            android:layout_marginEnd="8mm"
-            android:layout_marginRight="8mm"
-            android:background="@drawable/cinema_pill_invert"
-            android:focusable="true"
-            android:fontFamily="sans-serif-medium"
-            android:gravity="center"
-            android:paddingLeft="14mm"
-            android:paddingRight="14mm"
-            android:text="网盘"
-            android:textColor="@color/cinema_btn_text_selector"
-            android:textSize="@dimen/cinema_text_chip" />
-
-        <TextView
             android:id="@+id/btnLibPush"
             android:layout_width="wrap_content"
             android:layout_height="@dimen/cinema_chip_h"

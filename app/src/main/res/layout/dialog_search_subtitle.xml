@@ -8,7 +8,7 @@
         android:layout_width="@dimen/vs_960"
         android:layout_height="@dimen/vs_480"
         android:layout_gravity="center"
-        android:background="@drawable/shape_live_channel_num"
+        android:background="@drawable/shape_dialog_bg_main"
         android:orientation="vertical"
         android:padding="@dimen/vs_30">
 
@@ -85,14 +85,14 @@
 
         </ScrollView>
 
-
         <ProgressBar
             android:id="@+id/loadingBar"
             android:layout_width="@dimen/vs_50"
             android:layout_height="@dimen/vs_50"
             android:layout_gravity="center"
             android:indeterminateBehavior="repeat"
-            android:indeterminateDrawable="@drawable/anim_loading"
+            android:indeterminateTintMode="src_atop"
+            android:indeterminateTint="@color/cinema_focus_white"
             android:indeterminateOnly="true"
             android:visibility="gone" />
 

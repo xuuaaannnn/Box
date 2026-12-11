@@ -44,7 +44,6 @@ public class PlaybackWatchdogContractTest {
     @Test public void preparedAudioCannotForgeNativeRenderingInfo() throws Exception {
         List<String> violators = new ArrayList<>();
         for (String path : new String[]{
-                "src/main/java/xyz/doikki/videoplayer/ijk/IjkPlayer.java",
                 "src/main/java/xyz/doikki/videoplayer/player/AndroidMediaPlayer.java"}) {
             String source = read(path);
             int start = source.indexOf("public void onPrepared(");
@@ -57,10 +56,9 @@ public class PlaybackWatchdogContractTest {
                 + violators, violators.isEmpty());
     }
 
-    @Test public void androidAndIjkDoNotSynthesizeFirstFrameFromOnPrepared() throws Exception {
+    @Test public void androidPlayerDoesNotSynthesizeFirstFrameFromOnPrepared() throws Exception {
         for (String path : new String[]{
-                "src/main/java/xyz/doikki/videoplayer/player/AndroidMediaPlayer.java",
-                "src/main/java/xyz/doikki/videoplayer/ijk/IjkPlayer.java"}) {
+                "src/main/java/xyz/doikki/videoplayer/player/AndroidMediaPlayer.java"}) {
             String source = read(path);
             int prepared = source.indexOf("public void onPrepared(");
             int nextHelper = source.indexOf("private boolean isVideo()", prepared);

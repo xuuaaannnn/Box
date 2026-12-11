@@ -58,29 +58,28 @@ public class SystemArchitectureContractTest {
         assertTrue(sessionCoord.contains("M3u8EvidenceFilter.totalDurationSeconds("));
 
         String resolveCoord = read("src/main/java/com/github/tvbox/osc/player/session/MediaResolveCoordinator.java");
-        assertTrue(resolveCoord.contains("LowEndProfile.isLowEndDevice("));
-        assertTrue(resolveCoord.contains("detachFromParent("));
+        assertFalse("WebView sniffing must stay removed", resolveCoord.contains("android.webkit.WebView"));
+        assertFalse("XWalkView sniffing must stay removed", resolveCoord.contains("XWalkView"));
+        assertTrue(resolveCoord.contains("host.isSessionActive(parseSessionId)"));
     }
 
     @Test
-    public void liveTvUsesBoundedEpgCacheAndLoopSafeNavigator() throws Exception {
-        String live = read("src/main/java/com/github/tvbox/osc/ui/activity/LivePlayActivity.java");
-        String epgRepo = read("src/main/java/com/github/tvbox/osc/player/live/LiveEpgRepository.java");
-        String streamCoord = read("src/main/java/com/github/tvbox/osc/player/live/LiveStreamCoordinator.java");
-
-        assertFalse("LivePlayActivity must not use unbounded static Hashtable", live.contains("Hashtable hsEpg"));
-        assertFalse("LivePlayActivity must not hold static LiveChannelItem", live.contains("static LiveChannelItem"));
-        assertTrue(live.contains("LiveEpgRepository"));
-        assertTrue(live.contains("LiveStreamCoordinator"));
-        assertTrue(live.contains("LiveChannelNavigator.stepChannel("));
-        assertTrue(live.contains("LiveChannelNavigator.resolveChannelNumber("));
-        assertTrue(live.contains("LiveChannelNavigator.selectTimeshiftAction("));
-        assertTrue(live.contains("EventBus.getDefault().unregister(this)"));
-        assertTrue(live.contains("mHandler.removeCallbacksAndMessages(null)"));
-        assertTrue(epgRepo.contains("new EpgMemoryCache<>()"));
-        assertTrue(epgRepo.contains("public void onError(Response<String>"));
-        assertTrue(streamCoord.contains("SourceHealthManager.recordSuccess("));
-        assertTrue(streamCoord.contains("SourceHealthManager.recordFailure("));
+    public void removedLegacyModulesAndNativeBloatStayDeleted() {
+        for (String removed : new String[]{
+                "src/main/java/com/github/tvbox/osc/ui/activity/LivePlayActivity.java",
+                "src/main/java/com/github/tvbox/osc/ui/activity/DriveActivity.java",
+                "src/main/java/com/github/tvbox/osc/ui/activity/AppsActivity.java",
+                "src/main/java/com/github/tvbox/osc/ui/activity/FastSearchActivity.java",
+                "src/main/java/com/github/tvbox/osc/ui/activity/HistoryActivity.java",
+                "src/main/java/com/github/tvbox/osc/ui/activity/CollectActivity.java",
+                "src/main/java/com/github/tvbox/osc/ui/fragment/ModelSettingFragment.java",
+                "src/main/java/com/github/tvbox/osc/player/IjkmPlayer.java",
+                "src/main/java/com/github/catvod/crawler/JsLoader.java",
+                "src/main/java/com/github/tvbox/osc/util/XWalkUtils.java",
+                "src/main/jniLibs"}) {
+            assertFalse("removed legacy artifact must stay deleted: " + removed,
+                    new File(removed).exists() || new File("app", removed).exists());
+        }
     }
 
     @Test
@@ -111,12 +110,10 @@ public class SystemArchitectureContractTest {
 
     @Test
     public void searchScreensAndDetailShareUnifiedSearchControllerAndPartitioner() throws Exception {
-        String fastSearch = read("src/main/java/com/github/tvbox/osc/ui/activity/FastSearchActivity.java");
         String search = read("src/main/java/com/github/tvbox/osc/ui/activity/SearchActivity.java");
         String detail = read("src/main/java/com/github/tvbox/osc/ui/activity/DetailActivity.java");
         String controller = read("src/main/java/com/github/tvbox/osc/util/SearchSessionController.java");
 
-        assertTrue(fastSearch.contains("new SearchSessionController("));
         assertTrue(search.contains("new SearchSessionController("));
         assertTrue(detail.contains("new SearchSessionController("));
         assertTrue(detail.contains("EpisodeGroupPartitioner.partition("));
@@ -136,7 +133,6 @@ public class SystemArchitectureContractTest {
         String cacheMgr = read("src/main/java/com/github/tvbox/osc/cache/CacheManager.java");
         String detail = read("src/main/java/com/github/tvbox/osc/ui/activity/DetailActivity.java");
         String doubanVm = read("src/main/java/com/github/tvbox/osc/viewmodel/DoubanHomeViewModel.java");
-        String drive = read("src/main/java/com/github/tvbox/osc/ui/activity/DriveActivity.java");
 
         assertTrue(cacheMgr.contains("CacheValueCodec.encode("));
         assertTrue(cacheMgr.contains("CacheValueCodec.decode("));
@@ -144,7 +140,6 @@ public class SystemArchitectureContractTest {
         assertTrue(detail.contains("vodInfo.copy()"));
         assertFalse(detail.contains("new ObjectOutputStream"));
         assertTrue(doubanVm.contains("DoubanSwrCache"));
-        assertTrue(drive.contains("mHandler.removeCallbacksAndMessages(null)"));
     }
 
     private static String read(String relative) throws Exception {

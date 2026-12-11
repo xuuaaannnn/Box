@@ -2,7 +2,6 @@ package com.github.tvbox.osc.util;
 
 import com.bumptech.glide.Glide;
 import com.github.tvbox.osc.base.App;
-import com.github.catvod.crawler.JsLoader;
 import com.github.tvbox.osc.core.player.PlaybackExclusivityCore;
 import com.lzy.okgo.OkGo;
 
@@ -22,8 +21,6 @@ public final class PlaybackResourceGuard {
             OkGo.getInstance().cancelTag("search");
             OkGo.getInstance().cancelTag("quick_search");
             OkGo.getInstance().cancelTag("fenci");
-        } else {
-            JsLoader.resume();
         }
         for (BackgroundListener listener : LISTENERS) listener.onPlaybackExclusiveChanged(exclusive);
         if (exclusive) Glide.with(App.getInstance()).pauseRequestsRecursive();
@@ -37,13 +34,11 @@ public final class PlaybackResourceGuard {
     public static void enterPlayback(String sessionId, String sourceKey) {
         playbackSourceKey = sourceKey == null ? "" : sourceKey;
         CORE.enter(sessionId);
-        if (CORE.isExclusive()) JsLoader.suspendExcept(playbackSourceKey);
     }
 
     public static void switchPlayback(String oldSessionId, String newSessionId, String sourceKey) {
         playbackSourceKey = sourceKey == null ? "" : sourceKey;
         CORE.switchSession(oldSessionId, newSessionId);
-        if (CORE.isExclusive()) JsLoader.suspendExcept(playbackSourceKey);
     }
 
     public static void onFirstFrame(String sessionId) {

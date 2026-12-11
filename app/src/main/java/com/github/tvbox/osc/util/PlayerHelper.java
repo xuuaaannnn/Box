@@ -2,19 +2,13 @@ package com.github.tvbox.osc.util;
 
 import android.content.Context;
 
-import com.blankj.utilcode.util.ToastUtils;
-import com.github.tvbox.osc.api.ApiConfig;
-import com.github.tvbox.osc.bean.IJKCode;
 import com.github.tvbox.osc.player.EXOmPlayer;
-import com.github.tvbox.osc.player.IjkmPlayer;
 import com.github.tvbox.osc.player.render.SurfaceRenderViewFactory;
 import com.orhanobut.hawk.Hawk;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import tv.danmaku.ijk.media.player.IjkMediaPlayer;
-import xyz.doikki.videoplayer.aliplayer.AliyunMediaPlayerFactory;
 import xyz.doikki.videoplayer.player.AndroidMediaPlayerFactory;
 import xyz.doikki.videoplayer.player.PlayerFactory;
 import xyz.doikki.videoplayer.player.VideoView;
@@ -23,62 +17,47 @@ import xyz.doikki.videoplayer.render.RenderViewFactory;
 import xyz.doikki.videoplayer.render.TextureRenderViewFactory;
 
 public class PlayerHelper {
+    public static final int PLAYER_SYSTEM = 0;
+    public static final int PLAYER_EXO = 2;
+
+    public static int normalizeInternalPlayerType(int playerType) {
+        return playerType == PLAYER_SYSTEM ? PLAYER_SYSTEM : PLAYER_EXO;
+    }
+
     public static void updateCfg(VideoView videoView, JSONObject playerCfg) {
         updateCfg(videoView, playerCfg, -1);
     }
 
     public static void updateCfg(VideoView videoView, JSONObject playerCfg, int forcePlayerType) {
-        int playerType = Hawk.get(HawkConfig.PLAY_TYPE, 0);
+        int playerType = Hawk.get(HawkConfig.PLAY_TYPE, PLAYER_EXO);
         int renderType = Hawk.get(HawkConfig.PLAY_RENDER, 0);
-        String ijkCode = Hawk.get(HawkConfig.IJK_CODEC, "软解码");
         int scale = Hawk.get(HawkConfig.PLAY_SCALE, 0);
-        try {
-            playerType = playerCfg.getInt("pl");
-            //就我遇到的问题是 Exo 在 TextureView 黑屏 调整设置中的渲染模式无法生效
-            //renderType = playerCfg.getInt("pr");//该值无法修改，一旦确认该值后续无法进行修改 就是在设置选的 类型无法应用
-            ijkCode = playerCfg.getString("ijk");
-            scale = playerCfg.getInt("sc");
-        } catch (JSONException e) {
-            e.printStackTrace();
+        if (playerCfg != null) {
+            try {
+                if (playerCfg.has("pl")) playerType = playerCfg.getInt("pl");
+                if (playerCfg.has("sc")) scale = playerCfg.getInt("sc");
+            } catch (JSONException e) {
+                e.printStackTrace();
+            }
         }
         if (forcePlayerType >= 0) playerType = forcePlayerType;
-        if (playerType == 3 && !FeatureFlags.isAliPlayerEnabled()) playerType = 1;
+        playerType = normalizeInternalPlayerType(playerType);
 
-        IJKCode codec = ApiConfig.get().getIJKCodec(ijkCode);
-        PlayerFactory playerFactory;
-        if (playerType == 1) {
-            playerFactory = new PlayerFactory<IjkmPlayer>() {
-                @Override
-                public IjkmPlayer createPlayer(Context context) {
-                    return new IjkmPlayer(context, codec);
-                }
-            };
-        } else if (playerType == 2) {
+        PlayerFactory<?> playerFactory;
+        RenderViewFactory renderViewFactory;
+        if (playerType == PLAYER_SYSTEM) {
+            playerFactory = AndroidMediaPlayerFactory.create();
+            renderViewFactory = renderType == 1
+                    ? SurfaceRenderViewFactory.create()
+                    : TextureRenderViewFactory.create();
+        } else {
             playerFactory = new PlayerFactory<EXOmPlayer>() {
                 @Override
                 public EXOmPlayer createPlayer(Context context) {
                     return new EXOmPlayer(context);
                 }
             };
-        } else if (playerType == 3) {
-            playerFactory = AliyunMediaPlayerFactory.create();
-        } else {
-            playerFactory = AndroidMediaPlayerFactory.create();
-        }
-        RenderViewFactory renderViewFactory = null;
-        if (playerType==2){
             renderViewFactory = PlayerViewRenderViewFactory.create(renderType);
-        }else{
-            if (playerType == 1 && "硬解码".equals(ijkCode)) renderType = 1;
-            switch (renderType) {
-                case 0:
-                default:
-                    renderViewFactory = TextureRenderViewFactory.create();
-                    break;
-                case 1:
-                    renderViewFactory = SurfaceRenderViewFactory.create();
-                    break;
-            }
         }
 
         videoView.setPlayerFactory(playerFactory);
@@ -87,57 +66,12 @@ public class PlayerHelper {
     }
 
     public static void updateCfg(VideoView videoView) {
-        int playType = Hawk.get(HawkConfig.PLAY_TYPE, 0);
-        if (playType == 3 && !FeatureFlags.isAliPlayerEnabled()) playType = 1;
-
-        PlayerFactory playerFactory;
-        if (playType == 1) {
-            playerFactory = new PlayerFactory<IjkmPlayer>() {
-                @Override
-                public IjkmPlayer createPlayer(Context context) {
-                    return new IjkmPlayer(context, null);
-                }
-            };
-
-        } else if (playType == 2) {
-            playerFactory = new PlayerFactory<EXOmPlayer>() {
-                @Override
-                public EXOmPlayer createPlayer(Context context) {
-                    return new EXOmPlayer(context);
-                }
-            };
-        } else if (playType == 3) {
-            playerFactory = AliyunMediaPlayerFactory.create();
-        } else {
-            playerFactory = AndroidMediaPlayerFactory.create();
-        }
-        int renderType = Hawk.get(HawkConfig.PLAY_RENDER, 0);
-        if (playType == 1 && "硬解码".equals(Hawk.get(HawkConfig.IJK_CODEC, "软解码"))) renderType = 1;
-        RenderViewFactory renderViewFactory = null;
-        switch (renderType) {
-            case 0:
-            default:
-                renderViewFactory = TextureRenderViewFactory.create();
-                break;
-            case 1:
-                renderViewFactory = SurfaceRenderViewFactory.create();
-                break;
-        }
-        videoView.setPlayerFactory(playerFactory);
-        videoView.setRenderViewFactory(renderViewFactory);
-    }
-
-    public static void init() {
-        IjkMediaPlayer.loadLibrariesOnce(null);
+        updateCfg(videoView, null, -1);
     }
 
     public static String getPlayerName(int playType) {
-        if (playType == 1) {
-            return "IJK";
-        } else if (playType == 2) {
-            return "Exo";
-        } else if (playType == 3 && FeatureFlags.isAliPlayerEnabled()) {
-            return "阿里";
+        if (playType == PLAYER_SYSTEM) {
+            return "系统";
         } else if (playType == 10) {
             return "MX";
         } else if (playType == 11) {
@@ -145,7 +79,7 @@ public class PlayerHelper {
         } else if (playType == 12) {
             return "Kodi";
         } else {
-            return "系统";
+            return "Exo";
         }
     }
 
@@ -183,11 +117,10 @@ public class PlayerHelper {
     }
 
     public static String getRootCauseMessage(Throwable th) {
-        for (int i=0; i<10; i++) {
+        for (int i = 0; i < 10; i++) {
             if (th.getCause() == null) return th.getLocalizedMessage();
             else th = th.getCause();
         }
         return th.getLocalizedMessage();
     }
-
 }

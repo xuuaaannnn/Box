@@ -7,35 +7,22 @@ import android.os.Looper;
 import androidx.core.os.HandlerCompat;
 import androidx.multidex.MultiDexApplication;
 
-import com.github.catvod.crawler.JsLoader;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.callback.EmptyCallback;
 import com.github.tvbox.osc.callback.LoadingCallback;
 import com.github.tvbox.osc.data.AppDataManager;
 import com.github.tvbox.osc.server.ControlManager;
-import com.github.tvbox.osc.util.EpgUtil;
 import com.github.tvbox.osc.util.FileUtils;
-import com.github.tvbox.osc.util.FeatureFlags;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LocaleHelper;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.OkGoHelper;
-import com.github.tvbox.osc.util.PlayerHelper;
 import com.github.tvbox.osc.util.SourceHealthManager;
 import com.github.tvbox.osc.util.SubtitleHelper;
 import com.hjq.permissions.XXPermissions;
 import com.kingja.loadsir.core.LoadSir;
 import com.orhanobut.hawk.Hawk;
-import com.p2p.P2PClass;
-import com.whl.quickjs.android.QuickJSLoader;
 
-import java.io.File;
-
-import xyz.doikki.videoplayer.ijk.IjkPlayer;
-
-import io.github.inflationx.calligraphy3.CalligraphyConfig;
-import io.github.inflationx.calligraphy3.CalligraphyInterceptor;
-import io.github.inflationx.viewpump.ViewPump;
 import me.jessyan.autosize.AutoSizeConfig;
 import me.jessyan.autosize.unit.Subunits;
 
@@ -46,10 +33,8 @@ import me.jessyan.autosize.unit.Subunits;
  */
 public class App extends MultiDexApplication {
     private static App instance;
-    private static P2PClass p;
     public static String burl;
     private static String dashData;
-    public static ViewPump viewPump = null;
     private final Handler handler;
 
     public App() {
@@ -87,8 +72,6 @@ public class App extends MultiDexApplication {
             AutoSizeConfig.getInstance().setScreenWidth(screenHeight);
             AutoSizeConfig.getInstance().setScreenHeight(screenWidth);
         }
-        PlayerHelper.init();
-
         // Defer non-critical cold-start I/O and runtime init off the main thread for low-end TV boxes.
         Thread warmupThread = new Thread(() -> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
@@ -97,46 +80,9 @@ public class App extends MultiDexApplication {
             } catch (Throwable ignored) {
                 // Best-effort cache cleanup.
             }
-            try {
-                QuickJSLoader.init();
-            } catch (Throwable ignored) {
-                // QuickJS also initializes lazily on spider load.
-            }
-            try {
-                EpgUtil.init();
-            } catch (Throwable ignored) {
-                // EPG data also loads lazily in getEpgInfo().
-            }
         }, "box-startup-warmup");
         warmupThread.setDaemon(true);
         warmupThread.start();
-
-        // add font support, my tv embed font not include emoji
-        String extStorageDir = Environment.getExternalStorageDirectory().getAbsolutePath();
-        File fontFile = new File(extStorageDir + "/tvbox.ttf");
-        if (fontFile.exists()) {
-            viewPump = ViewPump.builder()
-                    .addInterceptor(new CalligraphyInterceptor(
-                            new CalligraphyConfig.Builder()
-                                    .setDefaultFontPath(fontFile.getAbsolutePath())
-                                    .setFontAttrId(R.attr.fontPath)
-                                    .build()))
-                    .build();
-        }
-    }
-
-    public static P2PClass getp2p() {
-        if (!FeatureFlags.isThunderEnabled()) return null;
-
-        try {
-            if (p == null) {
-                p = new P2PClass(FileUtils.getExternalCachePath());
-            }
-            return p;
-        } catch (Exception e) {
-            LOG.e(e.toString());
-            return null;
-        }
     }
 
     private void initParams() {
@@ -154,14 +100,15 @@ public class App extends MultiDexApplication {
         putDefault(HawkConfig.SHOW_PREVIEW, true);           //窗口预览: true=开启, false=关闭
         putDefault(HawkConfig.PLAY_SCALE, 0);                //画面缩放: 0=默认, 1=16:9, 2=4:3, 3=填充, 4=原始, 5=裁剪
         putDefault(HawkConfig.BACKGROUND_PLAY_TYPE, 0);      //后台：0=关闭, 1=开启, 2=画中画
-        putDefault(HawkConfig.PLAY_TYPE, 1);                 //播放器: 0=系统, 1=IJK, 2=Exo, 3=MX, 4=Reex, 5=Kodi
-        putDefault(HawkConfig.IJK_CODEC, "硬解码");           //IJK解码: 软解码, 硬解码
+        int savedPlayType = Hawk.get(HawkConfig.PLAY_TYPE, 2);
+        if (savedPlayType == 1 || savedPlayType == 3) {
+            Hawk.put(HawkConfig.PLAY_TYPE, 2);
+        } else {
+            putDefault(HawkConfig.PLAY_TYPE, 2);             //播放器: 0=系统, 2=Exo, 10=MX, 11=Reex, 12=Kodi
+        }
         // 系统选项
         putDefault(HawkConfig.HOME_LOCALE, 0);               //语言: 0=中文, 1=英文
-        putDefault(HawkConfig.THEME_SELECT, 0);              //主题: 0=奈飞, 1=哆啦, 2=百事, 3=鸣人, 4=小黄, 5=八神, 6=樱花
         putDefault(HawkConfig.SEARCH_VIEW, 1);               //搜索展示: 0=文字列表, 1=缩略图
-        putDefault(HawkConfig.PARSE_WEBVIEW, true);          //嗅探Webview: true=系统自带, false=XWalkView
-        if (!FeatureFlags.isXWalkEnabled()) Hawk.put(HawkConfig.PARSE_WEBVIEW, true);
         putDefault(HawkConfig.DOH_URL, 0);                   //安全DNS: 0=关闭, 1=腾讯, 2=阿里, 3=360, 4=Google, 5=AdGuard, 6=Quad9
 
     }
@@ -187,8 +134,6 @@ public class App extends MultiDexApplication {
     @Override
     public void onTerminate() {
         super.onTerminate();
-        JsLoader.destroy();
-        IjkPlayer.shutdownReleaseQueue();
         SourceHealthManager.flushNowAsync();
     }
 

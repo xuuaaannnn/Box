@@ -30,7 +30,6 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.DiffUtil;
 
 import com.chad.library.adapter.base.BaseQuickAdapter;
-import com.github.catvod.crawler.JsLoader;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
@@ -46,10 +45,7 @@ import com.github.tvbox.osc.event.ServerEvent;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.adapter.PinyinAdapter;
 import com.github.tvbox.osc.ui.adapter.SearchAdapter;
-import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
 import com.github.tvbox.osc.ui.dialog.RemoteDialog;
-import com.github.tvbox.osc.ui.dialog.SearchCheckboxDialog;
-import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.ui.tv.QRCodeGen;
 import com.github.tvbox.osc.ui.tv.widget.CustomEditText;
 import com.github.tvbox.osc.ui.tv.widget.SearchKeyboard;
@@ -58,7 +54,6 @@ import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SearchSessionController;
-import com.github.tvbox.osc.util.SettingsUtil;
 import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.google.gson.JsonArray;
@@ -99,7 +94,6 @@ public class SearchActivity extends BaseActivity {
     private SourceViewModel sourceViewModel;
     private CustomEditText etSearch;
     private TextView tvSearch;
-    private TextView tvClear;
     private TextView btnRemoteInput;
     private SearchKeyboard keyboard;
     private TextView tvAddress;
@@ -107,8 +101,6 @@ public class SearchActivity extends BaseActivity {
     private SearchAdapter searchAdapter;
     private PinyinAdapter wordAdapter;
     private String searchTitle = "";
-    private ImageView tvSearchCheckbox;
-    private TextView filterBtn;
 
     private RelativeLayout searchTips;
     private FlowLayout tv_history;
@@ -117,13 +109,11 @@ public class SearchActivity extends BaseActivity {
     private ImageView clearHistory;
     private SearchPresenter searchPresenter;
 
-    private String sKey;
     public String keyword;
 
     private TextView tHotSearchText;
     private static ArrayList<String> hots = new ArrayList<>();
     private HashMap<String, String> mCheckSources = null;
-    private SearchCheckboxDialog mSearchCheckboxDialog = null;
 
     @Override
     protected int getLayoutResID() {
@@ -190,13 +180,10 @@ public class SearchActivity extends BaseActivity {
         llWord = findViewById(R.id.llWord);
         etSearch = findViewById(R.id.etSearch);
         tvSearch = findViewById(R.id.tvSearch);
-        tvSearchCheckbox = findViewById(R.id.tvSearchCheckbox);
-        filterBtn = findViewById(R.id.filterBtn);
         tHotSearchText = findViewById(R.id.mHotSearch_text);
         searchTips = findViewById(R.id.search_tips);
         tv_history = findViewById(R.id.tv_history);
         clearHistory = findViewById(R.id.clear_history);
-        tvClear = findViewById(R.id.tvClear);
         btnRemoteInput = findViewById(R.id.btnRemoteInput);
         tvAddress = findViewById(R.id.tvAddress);
         ivQRCode = findViewById(R.id.ivQRCode);
@@ -217,14 +204,7 @@ public class SearchActivity extends BaseActivity {
                 keyword = split[split.length - 1];
                 suppressRecOnce = true;
                 etSearch.setText(keyword);
-                if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
-                    Bundle bundle = new Bundle();
-                    bundle.putString("title", keyword);
-                    refreshSearchHistory(keyword);
-                    jumpActivity(FastSearchActivity.class, bundle);
-                } else {
-                    search(keyword);
-                }
+                search(keyword);
             }
         });
         mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
@@ -263,7 +243,6 @@ public class SearchActivity extends BaseActivity {
                 if (video != null) {
                     try {
                         cancel();
-                        JsLoader.stopAll();
                     } catch (Throwable th) {
                         th.printStackTrace();
                     }
@@ -279,28 +258,10 @@ public class SearchActivity extends BaseActivity {
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
                 if (!TextUtils.isEmpty(keyword)) {
-                    if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
-                        Bundle bundle = new Bundle();
-                        bundle.putString("title", keyword);
-                        refreshSearchHistory(keyword);
-                        jumpActivity(FastSearchActivity.class, bundle);
-                    } else {
-                        search(keyword);
-                    }
+                    search(keyword);
                 } else {
                     Toast.makeText(mContext, getString(R.string.search_input), Toast.LENGTH_SHORT).show();
                 }
-            }
-        });
-        tvClear.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                FastClickCheckUtil.check(v);
-                etSearch.setText("");
-                wordAdapter.setNewData(hots);
-                mGridViewWord.smoothScrollToPosition(0);
-                tHotSearchText.setText("热门搜索");
-                cancel();
             }
         });
 
@@ -411,123 +372,6 @@ public class SearchActivity extends BaseActivity {
             }
         });
         setLoadSir(llLayout);
-        this.sKey = "";
-        String string;
-        if (TextUtils.isEmpty(this.sKey)) {
-            string = "全局搜索";
-        } else if (this.sKey.equals("filter__home")) {
-            string = "默认源: " + ApiConfig.get().getHomeSourceBean().getName();
-        } else {
-            SourceBean sourceBean = ApiConfig.get().getSource(this.sKey);
-            string = sourceBean != null ? sourceBean.getName() : "全局搜索";
-        }
-        filterBtn.setSelected(true);//能动起来的关键代码
-        filterBtn.setText(string);
-        filterBtn.setOnClickListener(new View.OnClickListener() {
-
-            @Override
-            public void onClick(View view) {
-                int i;
-                List<SourceBean> requestList = new ArrayList<>(ApiConfig.get().getSourceBeanList());
-                if (requestList.size() > 0) {
-                    ArrayList<SourceBean> siteKey = new ArrayList<>();
-                    for (SourceBean bean : requestList) {
-                        if (!bean.isSearchable()) {
-                            continue;
-                        }
-                        if (mCheckSources != null && !mCheckSources.containsKey(bean.getKey())) {
-                            continue;
-                        }
-                        siteKey.add(bean);
-                    }
-                    SourceBean homeSource = ApiConfig.get().getHomeSourceBean();
-                    SourceBean gs0 = new SourceBean();
-                    gs0.setKey("filter__home");
-                    gs0.setName("默认源: " + homeSource.getName());
-                    siteKey.remove(homeSource);
-                    siteKey.add(0, gs0);
-                    SourceBean gs1 = new SourceBean();
-                    gs1.setKey("");
-                    gs1.setName("全局搜索");
-                    siteKey.add(0, gs1);
-
-                    if (TextUtils.isEmpty(sKey)) {
-                        i = 0;
-                    } else if (sKey.equals("filter__home")) {
-                        i = 1;
-                    } else {
-                        SourceBean sourceBean = ApiConfig.get().getSource(sKey);
-                        if (sourceBean != null) {
-                            i = siteKey.indexOf(sourceBean);
-                        } else {
-                            i = -1;
-                        }
-                    }
-
-                    SelectDialog<SourceBean> dialog = new SelectDialog<>(SearchActivity.this);
-                    TvRecyclerView tvRecyclerView = dialog.findViewById(R.id.list);
-                    int spanCount;
-                    spanCount = (int) Math.floor(siteKey.size() / 10.0);
-                    spanCount = Math.min(spanCount, 3);
-                    tvRecyclerView.setLayoutManager(new V7GridLayoutManager(dialog.getContext(), spanCount + 1));
-                    ConstraintLayout cl_root = dialog.findViewById(R.id.cl_root);
-                    ViewGroup.LayoutParams clp = cl_root.getLayoutParams();
-                    clp.width = AutoSizeUtils.mm2px(dialog.getContext(), 340 + 250 * spanCount);
-                    dialog.setTip("搜索数据源");
-                    dialog.setAdapter(tvRecyclerView, new SelectDialogAdapter.SelectDialogInterface<SourceBean>() {
-                        @Override
-                        public void click(SourceBean value, int pos) {
-                            filterBtn.setText(value.getName());
-                            sKey = value.getKey();
-                            SettingsUtil.hkPut(HawkConfig.SEARCH_FILTER_KEY, sKey);
-                            dialog.dismiss();
-                            //search(wd)
-                        }
-
-                        @Override
-                        public String getDisplay(SourceBean val) {
-                            return val.getName();
-                        }
-                    }, new DiffUtil.ItemCallback<SourceBean>() {
-                        @Override
-                        public boolean areItemsTheSame(@NonNull @NotNull SourceBean oldItem, @NonNull @NotNull SourceBean newItem) {
-                            return oldItem == newItem;
-                        }
-
-                        @Override
-                        public boolean areContentsTheSame(@NonNull @NotNull SourceBean oldItem, @NonNull @NotNull SourceBean newItem) {
-                            return oldItem.getKey().equals(newItem.getKey());
-                        }
-                    }, siteKey, i);
-                    dialog.show();
-                } else {
-                    Toast.makeText(mContext, "无搜索源", Toast.LENGTH_SHORT).show();
-                }
-            }
-        });
-
-        tvSearchCheckbox.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                if (mSearchCheckboxDialog == null) {
-                    List<SourceBean> allSourceBean = ApiConfig.get().getSourceBeanList();
-                    List<SourceBean> searchAbleSource = new ArrayList<>();
-                    for (SourceBean sourceBean : allSourceBean) {
-                        if (sourceBean.isSearchable()) {
-                            searchAbleSource.add(sourceBean);
-                        }
-                    }
-                    mSearchCheckboxDialog = new SearchCheckboxDialog(SearchActivity.this, searchAbleSource, mCheckSources);
-                }
-                mSearchCheckboxDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-                    @Override
-                    public void onDismiss(DialogInterface dialog) {
-                        dialog.dismiss();
-                    }
-                });
-                mSearchCheckboxDialog.show();
-            }
-        });
     }
 
     private void refreshSearchHistory(String keyword2) {
@@ -549,15 +393,7 @@ public class SearchActivity extends BaseActivity {
             public void onItemClick(String content) {
                 suppressRecOnce = true;
                 etSearch.setText(content);
-                if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
-                    Bundle bundle = new Bundle();
-                    bundle.putString("title", content);
-                    refreshSearchHistory(content);
-                    jumpActivity(FastSearchActivity.class, bundle);
-                } else {
-                    search(content);
-                    //etSearch.setSelection(etSearch.getText().length());
-                }
+                search(content);
             }
         });
     }
@@ -773,14 +609,7 @@ public class SearchActivity extends BaseActivity {
                 etSearch.setText(title);
             }
             showLoading();
-            if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
-                Bundle bundle = new Bundle();
-                bundle.putString("title", title);
-                refreshSearchHistory(title);
-                jumpActivity(FastSearchActivity.class, bundle);
-            } else {
-                search(title);
-            }
+            search(title);
         }
         // 加载热词
         if (hots.size() != 0) {
@@ -834,14 +663,7 @@ public class SearchActivity extends BaseActivity {
         if (event.type == ServerEvent.SERVER_SEARCH) {
             String title = (String) event.obj;
             showLoading();
-            if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
-                Bundle bundle = new Bundle();
-                bundle.putString("title", title);
-                refreshSearchHistory(title);
-                jumpActivity(FastSearchActivity.class, bundle);
-            } else {
-                search(title);
-            }
+            search(title);
         }
     }
 
@@ -874,27 +696,13 @@ public class SearchActivity extends BaseActivity {
         final String title = searchTitle;
         searchAdapter.setNewData(new ArrayList<>());
 
-        List<SourceBean> searchRequestList = new ArrayList<>();
-        boolean filterHome = "filter__home".equals(this.sKey);
-        if (filterHome) {
-            SourceBean home = ApiConfig.get().getHomeSourceBean();
-            if (home != null && home.isSearchable()) {
-                searchRequestList.add(home);
-            } else {
-                Toast.makeText(mContext, "正在自动扩展搜索范围", Toast.LENGTH_SHORT).show();
-                searchRequestList.addAll(ApiConfig.get().getSourceBeanList());
-            }
-        } else if (TextUtils.isEmpty(sKey) || ApiConfig.get().getSource(sKey) == null) {
-            searchRequestList.addAll(ApiConfig.get().getSourceBeanList());
-            SourceBean home = ApiConfig.get().getHomeSourceBean();
-            searchRequestList.remove(home);
-            if (home != null) searchRequestList.add(0, home);
-        } else {
-            searchRequestList.add(ApiConfig.get().getSource(sKey));
-        }
+        List<SourceBean> searchRequestList = new ArrayList<>(ApiConfig.get().getSourceBeanList());
+        SourceBean home = ApiConfig.get().getHomeSourceBean();
+        searchRequestList.remove(home);
+        if (home != null) searchRequestList.add(0, home);
 
         List<String> siteKey = SearchSessionController.selectHealthySources(
-                searchRequestList, filterHome ? null : mCheckSources, false, title);
+                searchRequestList, mCheckSources, false, title);
         if (siteKey.isEmpty()) {
             Toast.makeText(mContext, getString(R.string.search_site), Toast.LENGTH_SHORT).show();
             return;
@@ -957,7 +765,6 @@ public class SearchActivity extends BaseActivity {
         cancelRecSuggest();
         searchController.destroy();
         super.onDestroy();
-        JsLoader.stopAll();
         EventBus.getDefault().unregister(this);
     }
 

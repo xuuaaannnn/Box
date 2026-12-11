@@ -1,50 +1,77 @@
 package com.github.tvbox.osc.ui.activity;
 
-import android.graphics.Color;
+import android.app.AlertDialog;
 import android.os.Bundle;
-import android.os.Handler;
-import android.view.KeyEvent;
+import android.os.SystemClock;
+import android.text.TextUtils;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
+import android.widget.Toast;
 
-import androidx.viewpager.widget.ViewPager;
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.DiffUtil;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
-import com.chad.library.adapter.base.BaseQuickAdapter;
+import com.bumptech.glide.Glide;
+import com.github.tvbox.osc.BuildConfig;
 import com.github.tvbox.osc.R;
+import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
-import com.github.tvbox.osc.base.BaseLazyFragment;
-import com.github.tvbox.osc.ui.adapter.SettingMenuAdapter;
-import com.github.tvbox.osc.ui.adapter.SettingPageAdapter;
-import com.github.tvbox.osc.ui.fragment.ModelSettingFragment;
+import com.github.tvbox.osc.bean.SourceBean;
+import com.github.tvbox.osc.server.ControlManager;
+import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
+import com.github.tvbox.osc.ui.dialog.AboutDialog;
+import com.github.tvbox.osc.ui.dialog.ApiDialog;
+import com.github.tvbox.osc.ui.dialog.BackupDialog;
+import com.github.tvbox.osc.ui.dialog.ResetDialog;
+import com.github.tvbox.osc.ui.dialog.SearchCheckboxDialog;
+import com.github.tvbox.osc.ui.dialog.SelectDialog;
+import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.AppManager;
+import com.github.tvbox.osc.util.FastClickCheckUtil;
+import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.HawkUtils;
+import com.github.tvbox.osc.util.LocaleHelper;
+import com.github.tvbox.osc.util.OkGoHelper;
+import com.github.tvbox.osc.util.PlayerHelper;
+import com.github.tvbox.osc.util.SearchHelper;
+import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.orhanobut.hawk.Hawk;
-import com.owen.tvrecyclerview.widget.TvRecyclerView;
-import com.owen.tvrecyclerview.widget.V7LinearLayoutManager;
 
+import org.greenrobot.eventbus.EventBus;
+import org.jetbrains.annotations.NotNull;
+
+import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+
+import okhttp3.HttpUrl;
 
 /**
- * @author pj567
- * @date :2020/12/23
- * @description:
+ * Minimalist Apple tvOS / Google TV grouped Settings screen.
+ * Data-driven RecyclerView replacing legacy hardcoded multi-column layouts and ViewPager wrappers.
  */
 public class SettingActivity extends BaseActivity {
-    private TvRecyclerView mGridView;
-    private ViewPager mViewPager;
-    private SettingMenuAdapter sortAdapter;
-    private SettingPageAdapter pageAdapter;
-    private List<BaseLazyFragment> fragments = new ArrayList<>();
-    private boolean sortChange = false;
-    private int defaultSelected = 0;
-    private int sortFocused = 0;
-    private Handler mHandler = new Handler();
-    private String currentApi;
-    private String currentLive;
-    private int homeRec;
-    private int dnsOpt;
+    private static final int[] HISTORY_LIMIT_VALUES = {20, 40, 60, 80, 100};
+
+    private RecyclerView rvSettings;
+    private TextView tvRemoteAddress;
+    private SettingAdapter adapter;
+    private final List<RowItem> items = new ArrayList<>();
+
+    private String initialApi;
+    private int initialDns;
+    private int initialLocale;
+    private String cacheSizeText = "计算中...";
+    private final ExecutorService cacheExecutor = AppExecutors.newSingle("setting-cache");
 
     @Override
     protected int getLayoutResID() {
@@ -53,134 +80,316 @@ public class SettingActivity extends BaseActivity {
 
     @Override
     protected void init() {
-        initView();
-        initData();
-    }
+        initialApi = Hawk.get(HawkConfig.API_URL, "");
+        initialDns = Hawk.get(HawkConfig.DOH_URL, 0);
+        initialLocale = Hawk.get(HawkConfig.HOME_LOCALE, 0);
 
-    private void initView() {
-        mGridView = findViewById(R.id.mGridView);
-        mViewPager = findViewById(R.id.mViewPager);
-        sortAdapter = new SettingMenuAdapter();
-        mGridView.setAdapter(sortAdapter);
-        mGridView.setLayoutManager(new V7LinearLayoutManager(this.mContext, 1, false));
-        sortAdapter.setOnItemChildClickListener(new BaseQuickAdapter.OnItemChildClickListener() {
-            @Override
-            public void onItemChildClick(BaseQuickAdapter adapter, View view, int position) {
-                if (view.getId() == R.id.tvName) {
-                    if (view.getParent() != null) {
-                        ((ViewGroup) view.getParent()).requestFocus();
-                        sortFocused = position;
-                        if (sortFocused != defaultSelected) {
-                            defaultSelected = sortFocused;
-                            mViewPager.setCurrentItem(sortFocused, false);
-                        }
-                    }
-                }
-            }
-        });
-        mGridView.setOnItemListener(new TvRecyclerView.OnItemListener() {
-            @Override
-            public void onItemPreSelected(TvRecyclerView parent, View itemView, int position) {
-                if (itemView != null) {
-                    TextView tvName = itemView.findViewById(R.id.tvName);
-                    tvName.setTextColor(getResources().getColor(R.color.color_FFFFFF_70));
-                }
-            }
+        rvSettings = findViewById(R.id.rvSettings);
+        tvRemoteAddress = findViewById(R.id.tvRemoteAddress);
 
-            @Override
-            public void onItemSelected(TvRecyclerView parent, View itemView, int position) {
-                if (itemView != null) {
-                    sortChange = true;
-                    sortFocused = position;
-                    TextView tvName = itemView.findViewById(R.id.tvName);
-                    tvName.setTextColor(Color.WHITE);
-                }
-            }
+        String remoteAddr = safeRemoteAddress();
+        if (!TextUtils.isEmpty(remoteAddr)) {
+            tvRemoteAddress.setText("手机远程配置：" + remoteAddr);
+        }
 
-            @Override
-            public void onItemClick(TvRecyclerView parent, View itemView, int position) {
+        adapter = new SettingAdapter(items);
+        rvSettings.setLayoutManager(new LinearLayoutManager(this));
+        rvSettings.setAdapter(adapter);
 
+        rebuildRows();
+        refreshCacheSizeAsync();
+
+        rvSettings.post(() -> {
+            RecyclerView.ViewHolder firstRow = rvSettings.findViewHolderForAdapterPosition(1);
+            if (firstRow != null && firstRow.itemView != null) {
+                firstRow.itemView.requestFocus();
             }
         });
     }
 
-    private void initData() {
-        currentApi = Hawk.get(HawkConfig.API_URL, "");
-        currentLive = Hawk.get(HawkConfig.LIVE_URL, "");
-        homeRec = Hawk.get(HawkConfig.HOME_REC, 0);
-        dnsOpt = Hawk.get(HawkConfig.DOH_URL, 0);
-        List<String> sortList = new ArrayList<>();
-        sortList.add("设置其他");
-        sortAdapter.setNewData(sortList);
-        initViewPager();
+    private String safeRemoteAddress() {
+        try {
+            return ControlManager.get().getAddress(false);
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
-    private void initViewPager() {
-        fragments.add(ModelSettingFragment.newInstance());
-        pageAdapter = new SettingPageAdapter(getSupportFragmentManager(), fragments);
-        mViewPager.setAdapter(pageAdapter);
-        mViewPager.setCurrentItem(0);
+    private void rebuildRows() {
+        items.clear();
+
+        items.add(RowItem.header("配置与内容"));
+        items.add(RowItem.row("配置地址", this::displayApiUrl, this::openApiDialog));
+        items.add(RowItem.row("线路管理", this::displayRouteCount, this::openRouteManager));
+        items.add(RowItem.row("清理缓存", () -> cacheSizeText, this::confirmClearCache));
+
+        items.add(RowItem.header("播放与画面"));
+        items.add(RowItem.row("详情页窗口预览",
+                () -> Hawk.get(HawkConfig.SHOW_PREVIEW, true) ? "开启" : "关闭",
+                () -> Hawk.put(HawkConfig.SHOW_PREVIEW, !Hawk.get(HawkConfig.SHOW_PREVIEW, true))));
+        items.add(RowItem.row("画面比例",
+                () -> PlayerHelper.getScaleName(Hawk.get(HawkConfig.PLAY_SCALE, 0)),
+                this::openScaleDialog));
+        items.add(RowItem.row("后台播放", this::displayBgPlayMode, this::openBgPlayDialog));
+        items.add(RowItem.row("视频渲染",
+                () -> PlayerHelper.getRenderName(Hawk.get(HawkConfig.PLAY_RENDER, 0)),
+                this::toggleRenderType));
+        items.add(RowItem.row("扩展解码模式", this::displayExoRendererMode, HawkUtils::nextExoRendererMode));
+        items.add(RowItem.row("切片广告过滤",
+                () -> Hawk.get(HawkConfig.VIDEO_PURIFY, true) ? "开启" : "关闭",
+                () -> Hawk.put(HawkConfig.VIDEO_PURIFY, !Hawk.get(HawkConfig.VIDEO_PURIFY, true))));
+
+        items.add(RowItem.header("系统与数据"));
+        items.add(RowItem.row("历史记录上限", this::displayHistoryLimit, this::cycleHistoryLimit));
+        items.add(RowItem.row("安全 DNS (DoH)", this::displayDns, this::openDnsDialog));
+        items.add(RowItem.row("备份与恢复", () -> "导出 / 导入", () -> new BackupDialog(this).show()));
+        items.add(RowItem.row("显示语言",
+                () -> Hawk.get(HawkConfig.HOME_LOCALE, 0) == 0 ? "简体中文" : "English",
+                this::toggleLocale));
+        items.add(RowItem.row("重置配置", () -> "恢复默认", () -> new ResetDialog(this).show()));
+        items.add(RowItem.row("关于", () -> "v" + BuildConfig.VERSION_NAME, () -> new AboutDialog(this).show()));
+
+        adapter.notifyDataSetChanged();
     }
 
-    private final Runnable mDataRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (sortChange) {
-                sortChange = false;
-                if (sortFocused != defaultSelected) {
-                    defaultSelected = sortFocused;
-                    mViewPager.setCurrentItem(sortFocused, false);
-                }
+    private String displayApiUrl() {
+        String api = Hawk.get(HawkConfig.API_URL, "");
+        return TextUtils.isEmpty(api) ? "未配置" : api;
+    }
+
+    private String displayRouteCount() {
+        List<SourceBean> all = ApiConfig.get().getSourceBeanList();
+        int total = 0;
+        for (SourceBean sb : all) {
+            if (sb != null && sb.isSearchable()) total++;
+        }
+        HashMap<String, String> checked = SearchHelper.getSourcesForSearch();
+        int enabled = 0;
+        for (SourceBean sb : all) {
+            if (sb != null && sb.isSearchable() && (checked == null || checked.containsKey(sb.getKey()))) {
+                enabled++;
             }
         }
-    };
-
-    private final Runnable mDevModeRun = new Runnable() {
-        @Override
-        public void run() {
-            devMode = "";
-        }
-    };
-
-
-    public interface DevModeCallback {
-        void onChange();
+        return total == 0 ? "暂无配置" : ("已启用 " + enabled + " / " + total);
     }
 
-    public static DevModeCallback callback = null;
+    private String displayBgPlayMode() {
+        int mode = Hawk.get(HawkConfig.BACKGROUND_PLAY_TYPE, 0);
+        if (mode == 1) return "后台音频";
+        if (mode == 2) return "画中画";
+        return "关闭";
+    }
 
-    String devMode = "";
+    private String displayExoRendererMode() {
+        String[] array = getResources().getStringArray(R.array.media_content_ExoPlayer_renderer_mode);
+        return array[HawkUtils.getExoRendererMode() % array.length];
+    }
+
+    private String displayHistoryLimit() {
+        int idx = Hawk.get(HawkConfig.HOME_NUM, 4);
+        if (idx < 0 || idx >= HISTORY_LIMIT_VALUES.length) idx = HISTORY_LIMIT_VALUES.length - 1;
+        return HISTORY_LIMIT_VALUES[idx] + " 条";
+    }
+
+    private String displayDns() {
+        int pos = Hawk.get(HawkConfig.DOH_URL, 0);
+        if (pos < 0 || pos >= OkGoHelper.dnsHttpsList.size()) pos = 0;
+        return OkGoHelper.dnsHttpsList.get(pos);
+    }
+
+    private void openApiDialog() {
+        ApiDialog dialog = new ApiDialog(this);
+        EventBus.getDefault().register(dialog);
+        dialog.setOnListener(api -> {
+            Hawk.put(HawkConfig.API_URL, api);
+            adapter.notifyDataSetChanged();
+        });
+        dialog.setOnDismissListener(d -> {
+            hideSystemUI(true);
+            EventBus.getDefault().unregister(dialog);
+            adapter.notifyDataSetChanged();
+        });
+        dialog.show();
+    }
+
+    private void openRouteManager() {
+        List<SourceBean> searchable = new ArrayList<>();
+        for (SourceBean sb : ApiConfig.get().getSourceBeanList()) {
+            if (sb != null && sb.isSearchable()) searchable.add(sb);
+        }
+        if (searchable.isEmpty()) {
+            Toast.makeText(this, "请先配置影视接口", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        HashMap<String, String> checked = SearchHelper.getSourcesForSearch();
+        SearchCheckboxDialog dialog = new SearchCheckboxDialog(this, searchable, checked);
+        dialog.setOnDismissListener(d -> adapter.notifyDataSetChanged());
+        dialog.show();
+    }
+
+    private void confirmClearCache() {
+        new AlertDialog.Builder(this)
+                .setTitle("清理缓存")
+                .setMessage("清除图片与临时缓存不会影响收藏、历史记录与接口配置。")
+                .setPositiveButton("清理", (dialog, which) -> clearCacheAsync())
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void clearCacheAsync() {
+        cacheSizeText = "清理中...";
+        adapter.notifyDataSetChanged();
+        Glide.get(this).clearMemory();
+        cacheExecutor.execute(() -> {
+            try {
+                Glide.get(getApplicationContext()).clearDiskCache();
+                FileUtils.recursiveDelete(getCacheDir());
+                FileUtils.cleanPlayerCache();
+                ApiConfig.get().clearJarLoader();
+            } catch (Throwable ignored) {
+                // Best-effort cache wipe.
+            }
+            long bytes = computeCacheBytes();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                cacheSizeText = formatBytes(bytes);
+                adapter.notifyDataSetChanged();
+                Toast.makeText(this, getString(R.string.hm_cache_del), Toast.LENGTH_SHORT).show();
+            });
+        });
+    }
+
+    private void refreshCacheSizeAsync() {
+        cacheExecutor.execute(() -> {
+            long bytes = computeCacheBytes();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                cacheSizeText = formatBytes(bytes);
+                adapter.notifyDataSetChanged();
+            });
+        });
+    }
+
+    private long computeCacheBytes() {
+        return folderSize(getCacheDir()) + folderSize(getExternalCacheDir());
+    }
+
+    private static long folderSize(File dir) {
+        if (dir == null || !dir.exists()) return 0L;
+        if (dir.isFile()) return dir.length();
+        File[] children = dir.listFiles();
+        if (children == null) return 0L;
+        long total = 0L;
+        for (File child : children) {
+            total += folderSize(child);
+        }
+        return total;
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024L) return bytes + " B";
+        double kb = bytes / 1024.0;
+        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb);
+        return String.format(Locale.US, "%.1f MB", kb / 1024.0);
+    }
+
+    private void openScaleDialog() {
+        List<Integer> scales = Arrays.asList(0, 1, 2, 3, 4, 5);
+        int current = Hawk.get(HawkConfig.PLAY_SCALE, 0);
+        SelectDialog<Integer> dialog = new SelectDialog<>(this);
+        dialog.setTip("选择画面比例");
+        dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<Integer>() {
+            @Override
+            public void click(Integer value, int pos) {
+                Hawk.put(HawkConfig.PLAY_SCALE, value);
+                adapter.notifyDataSetChanged();
+                dialog.dismiss();
+            }
+
+            @Override
+            public String getDisplay(Integer val) {
+                return PlayerHelper.getScaleName(val);
+            }
+        }, INT_DIFF, scales, Math.max(0, scales.indexOf(current)));
+        dialog.show();
+    }
+
+    private void openBgPlayDialog() {
+        List<String> modes = Arrays.asList("关闭", "后台音频", "画中画");
+        int current = Hawk.get(HawkConfig.BACKGROUND_PLAY_TYPE, 0);
+        SelectDialog<String> dialog = new SelectDialog<>(this);
+        dialog.setTip("后台播放模式");
+        dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<String>() {
+            @Override
+            public void click(String value, int pos) {
+                Hawk.put(HawkConfig.BACKGROUND_PLAY_TYPE, pos);
+                adapter.notifyDataSetChanged();
+                dialog.dismiss();
+            }
+
+            @Override
+            public String getDisplay(String val) {
+                return val;
+            }
+        }, STR_DIFF, modes, Math.max(0, Math.min(current, modes.size() - 1)));
+        dialog.show();
+    }
+
+    private void toggleRenderType() {
+        int next = Hawk.get(HawkConfig.PLAY_RENDER, 0) == 0 ? 1 : 0;
+        Hawk.put(HawkConfig.PLAY_RENDER, next);
+    }
+
+    private void cycleHistoryLimit() {
+        int next = (Hawk.get(HawkConfig.HOME_NUM, 4) + 1) % HISTORY_LIMIT_VALUES.length;
+        Hawk.put(HawkConfig.HOME_NUM, next);
+    }
+
+    private void openDnsDialog() {
+        int current = Hawk.get(HawkConfig.DOH_URL, 0);
+        SelectDialog<String> dialog = new SelectDialog<>(this);
+        dialog.setTip(getString(R.string.dia_dns));
+        dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<String>() {
+            @Override
+            public void click(String value, int pos) {
+                Hawk.put(HawkConfig.DOH_URL, pos);
+                String url = OkGoHelper.getDohUrl(pos);
+                OkGoHelper.dnsOverHttps.setUrl(url.isEmpty() ? null : HttpUrl.get(url));
+                OkGoHelper.clearDnsCache();
+                adapter.notifyDataSetChanged();
+                dialog.dismiss();
+            }
+
+            @Override
+            public String getDisplay(String val) {
+                return val;
+            }
+        }, STR_DIFF, OkGoHelper.dnsHttpsList, Math.max(0, Math.min(current, OkGoHelper.dnsHttpsList.size() - 1)));
+        dialog.show();
+    }
+
+    private void toggleLocale() {
+        int next = Hawk.get(HawkConfig.HOME_LOCALE, 0) == 0 ? 1 : 0;
+        Hawk.put(HawkConfig.HOME_LOCALE, next);
+        LocaleHelper.setLocale(this, next == 0 ? "zh" : "");
+        Toast.makeText(this, next == 0 ? "已切换为简体中文，返回首页生效" : "Switched to English, return to apply",
+                Toast.LENGTH_SHORT).show();
+    }
 
     @Override
-    public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            mHandler.removeCallbacks(mDataRunnable);
-            int keyCode = event.getKeyCode();
-            switch (keyCode) {
-                case KeyEvent.KEYCODE_0:
-                    mHandler.removeCallbacks(mDevModeRun);
-                    devMode += "0";
-                    mHandler.postDelayed(mDevModeRun, 200);
-                    if (devMode.length() >= 4) {
-                        if (callback != null) {
-                            callback.onChange();
-                        }
-                    }
-                    break;
-            }
-        } else if (event.getAction() == KeyEvent.ACTION_UP) {
-            mHandler.postDelayed(mDataRunnable, 200);
-        }
-        return super.dispatchKeyEvent(event);
+    protected void onDestroy() {
+        cacheExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     @Override
     public void onBackPressed() {
-        if (!currentApi.equals(Hawk.get(HawkConfig.API_URL, "")) || !currentLive.equals(Hawk.get(HawkConfig.LIVE_URL, "")) ||
-                homeRec != Hawk.get(HawkConfig.HOME_REC, 0) ||
-                dnsOpt != Hawk.get(HawkConfig.DOH_URL, 0)) {
+        boolean apiChanged = !initialApi.equals(Hawk.get(HawkConfig.API_URL, ""));
+        boolean dnsChanged = initialDns != Hawk.get(HawkConfig.DOH_URL, 0);
+        boolean localeChanged = initialLocale != Hawk.get(HawkConfig.HOME_LOCALE, 0);
+        if (apiChanged || dnsChanged || localeChanged) {
             AppManager.getInstance().finishAllActivity();
-            if (currentApi.equals(Hawk.get(HawkConfig.API_URL, "")) & (currentLive.equals(Hawk.get(HawkConfig.LIVE_URL, "")))) {
+            if (!apiChanged) {
                 Bundle bundle = new Bundle();
                 bundle.putBoolean("useCache", true);
                 jumpActivity(HomeActivity.class, bundle);
@@ -191,4 +400,133 @@ public class SettingActivity extends BaseActivity {
             super.onBackPressed();
         }
     }
+
+    private interface ValueSupplier {
+        String get();
+    }
+
+    private static final class RowItem {
+        static final int TYPE_HEADER = 0;
+        static final int TYPE_ROW = 1;
+
+        final int type;
+        final String title;
+        final ValueSupplier valueSupplier;
+        final Runnable onClick;
+
+        private RowItem(int type, String title, ValueSupplier valueSupplier, Runnable onClick) {
+            this.type = type;
+            this.title = title;
+            this.valueSupplier = valueSupplier;
+            this.onClick = onClick;
+        }
+
+        static RowItem header(String title) {
+            return new RowItem(TYPE_HEADER, title, null, null);
+        }
+
+        static RowItem row(String title, ValueSupplier valueSupplier, Runnable onClick) {
+            return new RowItem(TYPE_ROW, title, valueSupplier, onClick);
+        }
+    }
+
+    private final class SettingAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private final List<RowItem> data;
+        private long lastFocusAt = 0L;
+
+        SettingAdapter(List<RowItem> data) {
+            this.data = data;
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return data.get(position).type;
+        }
+
+        @NonNull
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            LayoutInflater inflater = LayoutInflater.from(parent.getContext());
+            if (viewType == RowItem.TYPE_HEADER) {
+                return new HeaderHolder(inflater.inflate(R.layout.item_setting_header, parent, false));
+            }
+            return new RowHolder(inflater.inflate(R.layout.item_setting_row, parent, false));
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            RowItem item = data.get(position);
+            if (holder instanceof HeaderHolder) {
+                ((HeaderHolder) holder).tvHeader.setText(item.title);
+                return;
+            }
+            RowHolder rh = (RowHolder) holder;
+            rh.tvTitle.setText(item.title);
+            rh.tvValue.setText(item.valueSupplier == null ? "" : item.valueSupplier.get());
+            rh.itemView.setOnFocusChangeListener((v, hasFocus) -> {
+                long now = SystemClock.elapsedRealtime();
+                TvFocusAnimator.animatePillFocus(v, hasFocus, lastFocusAt);
+                if (hasFocus) lastFocusAt = now;
+            });
+            rh.itemView.setOnClickListener(v -> {
+                FastClickCheckUtil.check(v);
+                if (item.onClick != null) {
+                    item.onClick.run();
+                    int pos = rh.getBindingAdapterPosition();
+                    if (pos >= 0 && pos < data.size()) {
+                        notifyItemChanged(pos);
+                    }
+                }
+            });
+        }
+
+        @Override
+        public int getItemCount() {
+            return data.size();
+        }
+    }
+
+    private static final class HeaderHolder extends RecyclerView.ViewHolder {
+        final TextView tvHeader;
+
+        HeaderHolder(@NonNull View itemView) {
+            super(itemView);
+            tvHeader = itemView.findViewById(R.id.tvHeader);
+        }
+    }
+
+    private static final class RowHolder extends RecyclerView.ViewHolder {
+        final TextView tvTitle;
+        final TextView tvValue;
+
+        RowHolder(@NonNull View itemView) {
+            super(itemView);
+            tvTitle = itemView.findViewById(R.id.tvTitle);
+            tvValue = itemView.findViewById(R.id.tvValue);
+        }
+    }
+
+    private static final DiffUtil.ItemCallback<Integer> INT_DIFF = new DiffUtil.ItemCallback<Integer>() {
+        @Override
+        public boolean areItemsTheSame(@NonNull @NotNull Integer o, @NonNull @NotNull Integer n) {
+            return o.intValue() == n.intValue();
+        }
+
+        @Override
+        public boolean areContentsTheSame(@NonNull @NotNull Integer o, @NonNull @NotNull Integer n) {
+            return o.intValue() == n.intValue();
+        }
+    };
+
+    private static final DiffUtil.ItemCallback<String> STR_DIFF = new DiffUtil.ItemCallback<String>() {
+        @Override
+        public boolean areItemsTheSame(@NonNull @NotNull String o, @NonNull @NotNull String n) {
+            return o.equals(n);
+        }
+
+        @Override
+        public boolean areContentsTheSame(@NonNull @NotNull String o, @NonNull @NotNull String n) {
+            return o.equals(n);
+        }
+    };
 }

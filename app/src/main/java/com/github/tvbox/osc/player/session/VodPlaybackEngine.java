@@ -33,7 +33,6 @@ import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.player.controller.VodController;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.server.RemoteServer;
-import com.github.tvbox.osc.util.FeatureFlags;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.M3U8;
@@ -42,8 +41,6 @@ import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.util.PlaybackWatchdog;
 import com.github.tvbox.osc.util.PlayerHelper;
-import com.github.tvbox.osc.util.thunder.Jianpian;
-import com.github.tvbox.osc.util.thunder.Thunder;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -58,7 +55,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import master.flame.danmaku.ui.widget.DanmakuView;
 import me.jessyan.autosize.internal.CustomAdapt;
 
 /**
@@ -74,7 +70,6 @@ public final class VodPlaybackEngine {
         CustomAdapt customAdapt();
         boolean isHostAlive();
         boolean isInPictureInPictureMode();
-        boolean stopThunderHardOnDestroy();
         void onFatalPlaybackError(String err);
         void onPlaylistExhausted(boolean inProgress);
         void onExternalPlayChanged(boolean extPlay);
@@ -137,7 +132,7 @@ public final class VodPlaybackEngine {
     }
 
     public void attachViews(MyVideoView videoView, TextView playLoadTip, ProgressBar playLoading,
-                            ImageView playLoadErr, DanmakuView danmuView, SourceViewModel sourceViewModel) {
+                            ImageView playLoadErr, SourceViewModel sourceViewModel) {
         this.videoView = videoView;
         this.playLoadTip = playLoadTip;
         this.playLoading = playLoading;
@@ -183,9 +178,6 @@ public final class VodPlaybackEngine {
         videoView.setVideoController(this.controller);
         videoView.setmHandler(this.handler);
 
-        if (danmuView != null) {
-            tracks().attachDanmuView(danmuView);
-        }
         if (sourceViewModel != null) {
             sourceViewModel.playResult.observeForever(playResultObserver);
         }
@@ -210,14 +202,11 @@ public final class VodPlaybackEngine {
         if (event == null) return;
         if (event.type == RefreshEvent.TYPE_SUBTITLE_SIZE_CHANGE) {
             tracks().setSubtitleTextSize((int) event.obj);
-        } else if (event.type == RefreshEvent.TYPE_SET_DANMU_SETTINGS) {
-            tracks().applyDanmuSettings((Boolean) event.obj);
         }
     }
 
     public void handleFirstFrameEvent(PlaybackFirstFrameEvent event) {
-        if (event == null || !TextUtils.equals(event.sessionId, playSessionId)) return;
-        tracks().prepareDanmuAfterFirstFrame();
+        // First-frame lifecycle hook reserved for telemetry/overlays.
     }
 
     public void onResume(boolean updateProgressTopAlpha) {
@@ -310,10 +299,6 @@ public final class VodPlaybackEngine {
             videoView = null;
         }
         RemoteServer.removeM3u8Session(playbackGeneration);
-        if (FeatureFlags.isThunderEnabled()) {
-            Thunder.stop(host.stopThunderHardOnDestroy());
-            Jianpian.finish();
-        }
         App.getInstance().setDashData(null);
     }
 
@@ -385,42 +370,6 @@ public final class VodPlaybackEngine {
             CacheManager.delete(MD5.string2MD5(subtitleCacheKey), "");
         }
 
-        if (vs.url != null && vs.url.startsWith("tvbox-drive://")) {
-            progressKey = vs.url.replace("tvbox-drive://", "");
-            initPlayerDrive();
-            if (controller != null) controller.showParse(false);
-            HashMap<String, String> headers = extractDriveHeaders(vodInfo.playerCfg);
-            playUrl(playSessionId, progressKey, headers);
-            return;
-        }
-        if (FeatureFlags.isThunderEnabled() && Jianpian.isJpUrl(vs.url)) {
-            if (controller != null) controller.showParse(false);
-            String decoded = vs.url.startsWith("tvbox-xg:")
-                    ? Jianpian.JPUrlDec(vs.url.substring(9))
-                    : Jianpian.JPUrlDec(vs.url);
-            playUrl(playSessionId, decoded, null);
-            return;
-        }
-        final String thunderSessionId = playSessionId;
-        if (FeatureFlags.isThunderEnabled() && Thunder.play(vs.url, new Thunder.ThunderCallback() {
-            @Override
-            public void status(int code, String info) {
-                if (!isPlaybackActive(thunderSessionId)) return;
-                setTip(info, code >= 0, code < 0);
-            }
-
-            @Override
-            public void list(Map<Integer, String> urlMap) {
-            }
-
-            @Override
-            public void play(String url) {
-                playUrl(thunderSessionId, url, null);
-            }
-        })) {
-            if (controller != null) controller.showParse(false);
-            return;
-        }
         PlaybackTrace.event(playSessionId, "SOURCE_PLAY_START", "url=" + PlaybackTrace.type(vs.url));
         if (sourceViewModel != null) {
             sourceViewModel.getPlay(sourceKey, vodInfo.playFlag, progressKey, vs.url, subtitleCacheKey, playSessionId);
@@ -514,11 +463,6 @@ public final class VodPlaybackEngine {
 
     private VodController.VodControlListener createControlListener() {
         return new VodController.VodControlListener() {
-            @Override
-            public void showDanmuSetting() {
-                tracks().showDanmuSetting();
-            }
-
             @Override
             public void selectEpisode() {
                 coordinator().openEpisodePicker();
@@ -641,7 +585,6 @@ public final class VodPlaybackEngine {
                 }
                 String flag = info.optString("flag");
                 String url = info.getString("url");
-                String danmaku = info.optString("danmaku");
                 MediaResolveCoordinator.ParsedHeaders parsed = MediaResolveCoordinator.parsePlayHeaders(info, url);
                 HashMap<String, String> headers = parsed.headers;
                 resolver().setWebHeaders(parsed.userAgent, headers);
@@ -652,7 +595,6 @@ public final class VodPlaybackEngine {
                     if (controller != null) controller.showParse(false);
                     playUrl(resultSessionId, playUrlPrefix + url, headers);
                 }
-                tracks().bindDanmuForEpisode(danmaku);
             } catch (Throwable th) {
                 PlaybackTrace.error(resultSessionId, "SOURCE_PLAY_RESULT", th);
                 errorWithRetry("获取播放信息错误", true);
@@ -683,8 +625,9 @@ public final class VodPlaybackEngine {
         if (generation == null || !expectedSessionId.equals(playSessionId)) return;
         final HashMap<String, String> finalHeaders = headers == null ? null : new HashMap<>(headers);
         final boolean forceExo = VodEpisodeNavigator.isDashUrl(url);
-        final String traceOrigin = forceExo ? "exo" : PlaybackOrigin.forPlayerType(
-                vodPlayerCfg == null ? -1 : vodPlayerCfg.optInt("pl", -1));
+        int rawPl = vodPlayerCfg == null ? PlayerHelper.PLAYER_EXO : vodPlayerCfg.optInt("pl", PlayerHelper.PLAYER_EXO);
+        int effectivePl = rawPl >= 0 && rawPl < 10 ? PlayerHelper.normalizeInternalPlayerType(rawPl) : rawPl;
+        final String traceOrigin = forceExo ? "exo" : PlaybackOrigin.forPlayerType(effectivePl);
         PlaybackTrace.event(expectedSessionId, "PLAYER_SET_SOURCE",
                 "origin=" + traceOrigin + " url=" + PlaybackTrace.type(url) + " headers=" + (headers == null ? 0 : headers.size()));
         lastPlaybackHeaders = finalHeaders == null ? null : new HashMap<>(finalHeaders);
@@ -784,26 +727,17 @@ public final class VodPlaybackEngine {
         }
         try {
             if (!vodPlayerCfg.has("pl")) {
-                int playType = Hawk.get(HawkConfig.PLAY_TYPE, 1);
+                int playType = Hawk.get(HawkConfig.PLAY_TYPE, PlayerHelper.PLAYER_EXO);
                 boolean preferSourceCfg = HawkUtils.getVodPlayerPreferredConfigurationFile();
                 int sourcePlayerType = sourceBean == null ? -1 : sourceBean.getPlayerType();
                 if (preferSourceCfg && sourcePlayerType != -1) {
                     playType = sourcePlayerType;
                 }
+                if (playType < 10) playType = PlayerHelper.normalizeInternalPlayerType(playType);
                 vodPlayerCfg.put("pl", playType);
-            }
-            populateDefaultPlayerCfg(vodPlayerCfg);
-        } catch (Throwable ignored) {
-            // Default JSON keys are best-effort.
-        }
-        if (controller != null) controller.setPlayerConfig(vodPlayerCfg);
-    }
-
-    private void initPlayerDrive() {
-        if (vodPlayerCfg == null) vodPlayerCfg = new JSONObject();
-        try {
-            if (!vodPlayerCfg.has("pl")) {
-                vodPlayerCfg.put("pl", Hawk.get(HawkConfig.PLAY_TYPE, 1));
+            } else {
+                int pl = vodPlayerCfg.optInt("pl", PlayerHelper.PLAYER_EXO);
+                if (pl < 10) vodPlayerCfg.put("pl", PlayerHelper.normalizeInternalPlayerType(pl));
             }
             populateDefaultPlayerCfg(vodPlayerCfg);
         } catch (Throwable ignored) {
@@ -814,7 +748,6 @@ public final class VodPlaybackEngine {
 
     private static void populateDefaultPlayerCfg(JSONObject cfg) throws Exception {
         if (!cfg.has("pr")) cfg.put("pr", Hawk.get(HawkConfig.PLAY_RENDER, 0));
-        if (!cfg.has("ijk")) cfg.put("ijk", Hawk.get(HawkConfig.IJK_CODEC, ""));
         if (!cfg.has("sc")) cfg.put("sc", Hawk.get(HawkConfig.PLAY_SCALE, 0));
         if (!cfg.has("sp")) cfg.put("sp", 1.0f);
         if (!cfg.has("st")) cfg.put("st", 0);

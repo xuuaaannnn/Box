@@ -82,7 +82,6 @@ public class PlayActivity extends BaseActivity {
             @Override public boolean isInPictureInPictureMode() {
                 return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && PlayActivity.this.isInPictureInPictureMode();
             }
-            @Override public boolean stopThunderHardOnDestroy() { return false; }
             @Override public void onFatalPlaybackError(String err) { finish(); }
             @Override public void onPlaylistExhausted(boolean inProgress) {
                 if (inProgress) finish();
@@ -94,7 +93,6 @@ public class PlayActivity extends BaseActivity {
                 findViewById(R.id.play_load_tip),
                 findViewById(R.id.play_loading),
                 findViewById(R.id.play_load_error),
-                findViewById(R.id.danmaku),
                 sourceViewModel);
 
         Intent intent = getIntent();

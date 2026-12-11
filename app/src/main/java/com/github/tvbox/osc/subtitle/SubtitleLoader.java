@@ -7,7 +7,6 @@ import android.util.Log;
 import com.github.tvbox.osc.subtitle.exception.FatalParsingException;
 import com.github.tvbox.osc.subtitle.format.FormatASS;
 import com.github.tvbox.osc.subtitle.format.FormatSRT;
-import com.github.tvbox.osc.subtitle.format.FormatSTL;
 import com.github.tvbox.osc.subtitle.format.TimedTextFileFormat;
 import com.github.tvbox.osc.subtitle.model.TimedTextObject;
 import com.github.tvbox.osc.subtitle.runtime.AppTaskExecutor;
@@ -271,14 +270,10 @@ public class SubtitleLoader {
         InputStream newInputStream = new ReaderInputStream(reader, Charset.defaultCharset());
         if (".srt".equalsIgnoreCase(ext)) {
             return new FormatSRT().parseFile(fileName, newInputStream);
-        } else if (".ass".equalsIgnoreCase(ext)) {
+        } else if (".ass".equalsIgnoreCase(ext) || ".ssa".equalsIgnoreCase(ext)) {
             return new FormatASS().parseFile(fileName, newInputStream);
-        } else if (".stl".equalsIgnoreCase(ext)) {
-            return new FormatSTL().parseFile(fileName, newInputStream);
-        } else if (".ttml".equalsIgnoreCase(ext)) {
-            return new FormatSTL().parseFile(fileName, newInputStream);
         }
-        TimedTextFileFormat[] arr = {new FormatSRT(), new FormatASS(), new FormatSTL(), new FormatSTL()};
+        TimedTextFileFormat[] arr = {new FormatSRT(), new FormatASS()};
         for(TimedTextFileFormat oneFormat : arr) {
             try {
                 TimedTextObject obj = oneFormat.parseFile(fileName, newInputStream);

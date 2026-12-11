@@ -2,28 +2,51 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="horizontal">
+    android:background="@drawable/cinema_canvas_bg"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingLeft="48mm"
+    android:paddingTop="32mm"
+    android:paddingRight="48mm"
+    android:paddingBottom="24mm">
 
     <LinearLayout
-        android:layout_width="@dimen/vs_180"
-        android:layout_height="match_parent"
-        android:background="@color/color_32364E_40"
-        android:orientation="vertical"
-        android:paddingLeft="@dimen/vs_10"
-        android:paddingTop="@dimen/vs_20"
-        android:paddingRight="@dimen/vs_10"
-        android:paddingBottom="@dimen/vs_20"
-        android:visibility="gone">
+        android:layout_width="820mm"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16mm"
+        android:gravity="bottom"
+        android:orientation="horizontal"
+        android:paddingLeft="8mm"
+        android:paddingRight="8mm">
 
-        <com.owen.tvrecyclerview.widget.TvRecyclerView
-            android:id="@+id/mGridView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout_gravity="center" />
+        <TextView
+            android:id="@+id/tvSettingTitle"
+            android:layout_width="0mm"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
+            android:text="设置"
+            android:textColor="@color/cinema_text_primary"
+            android:textSize="28mm" />
+
+        <TextView
+            android:id="@+id/tvRemoteAddress"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="#80F5F7FA"
+            android:textSize="13mm" />
     </LinearLayout>
 
-    <com.github.tvbox.osc.ui.tv.widget.NoScrollViewPager
-        android:id="@+id/mViewPager"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvSettings"
+        android:layout_width="820mm"
+        android:layout_height="0mm"
+        android:layout_weight="1"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:paddingLeft="8mm"
+        android:paddingRight="8mm"
+        android:paddingBottom="28mm" />
 </LinearLayout>

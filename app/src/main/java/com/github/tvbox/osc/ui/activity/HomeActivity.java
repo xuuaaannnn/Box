@@ -76,7 +76,6 @@ public class HomeActivity extends BaseActivity {
     private Runnable pendingBackdropRunnable;
     private LinearLayout contentLayout;
     private ImageView tvFind;
-    private LinearLayout tvLiveTop;
     private ImageView tvMenu;
     private TextView tvDate;
     private TvRecyclerView mGridView;
@@ -133,7 +132,6 @@ public class HomeActivity extends BaseActivity {
     private void initView() {
         this.ivHomeBackdrop = findViewById(R.id.ivHomeBackdrop);
         this.tvFind = findViewById(R.id.tvFind);
-        this.tvLiveTop = findViewById(R.id.tvLiveTop);
         this.tvMenu = findViewById(R.id.tvMenu);
         this.tvDate = findViewById(R.id.tvDate);
         this.contentLayout = findViewById(R.id.contentLayout);
@@ -234,16 +232,11 @@ public class HomeActivity extends BaseActivity {
             }
         };
         tvFind.setOnFocusChangeListener(topPillFocus);
-        tvLiveTop.setOnFocusChangeListener(topPillFocus);
         tvMenu.setOnFocusChangeListener(topPillFocus);
 
         tvFind.setOnClickListener(view -> {
             FastClickCheckUtil.check(view);
             jumpActivity(SearchActivity.class);
-        });
-        tvLiveTop.setOnClickListener(view -> {
-            FastClickCheckUtil.check(view);
-            jumpActivity(LivePlayActivity.class);
         });
         tvMenu.setOnClickListener(view -> {
             FastClickCheckUtil.check(view);
@@ -292,9 +285,6 @@ public class HomeActivity extends BaseActivity {
                 LOG.e("有");
             } else {
                 LOG.e("无");
-            }
-            if (Hawk.get(HawkConfig.HOME_DEFAULT_SHOW, false)) {
-                jumpActivity(LivePlayActivity.class);
             }
             return;
         }

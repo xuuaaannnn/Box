@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tvHeader"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:focusable="false"
+    android:fontFamily="sans-serif-medium"
+    android:letterSpacing="0.06"
+    android:paddingLeft="14mm"
+    android:paddingTop="18mm"
+    android:paddingRight="14mm"
+    android:paddingBottom="8mm"
+    android:textColor="#73F5F7FA"
+    android:textSize="13mm" />

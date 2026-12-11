@@ -35,7 +35,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 
-import io.github.inflationx.viewpump.ViewPumpContextWrapper;
 import me.jessyan.autosize.AutoSizeCompat;
 import me.jessyan.autosize.internal.CustomAdapt;
 import xyz.doikki.videoplayer.util.CutoutUtil;
@@ -54,15 +53,10 @@ public abstract class BaseActivity extends AppCompatActivity implements CustomAd
     // takagen99 : Fix for Locale change not persist on higher Android version
     @Override
     protected void attachBaseContext(Context base) {
-        Context newBase = base;
-        if (App.viewPump != null) {
-            newBase = ViewPumpContextWrapper.wrap(base, App.viewPump);
-        }
-
         if (Hawk.get(HawkConfig.HOME_LOCALE, 0) == 0) {
-            super.attachBaseContext(LocaleHelper.onAttach(newBase, "zh"));
+            super.attachBaseContext(LocaleHelper.onAttach(base, "zh"));
         } else {
-            super.attachBaseContext(LocaleHelper.onAttach(newBase, ""));
+            super.attachBaseContext(LocaleHelper.onAttach(base, ""));
         }
     }
 
@@ -80,22 +74,7 @@ public abstract class BaseActivity extends AppCompatActivity implements CustomAd
             th.printStackTrace();
         }
 
-        // takagen99 : Set Theme Color
-        if (Hawk.get(HawkConfig.THEME_SELECT, 0) == 0) {
-            setTheme(R.style.NetfxTheme);
-        } else if (Hawk.get(HawkConfig.THEME_SELECT, 0) == 1) {
-            setTheme(R.style.DoraeTheme);
-        } else if (Hawk.get(HawkConfig.THEME_SELECT, 0) == 2) {
-            setTheme(R.style.PepsiTheme);
-        } else if (Hawk.get(HawkConfig.THEME_SELECT, 0) == 3) {
-            setTheme(R.style.NarutoTheme);
-        } else if (Hawk.get(HawkConfig.THEME_SELECT, 0) == 4) {
-            setTheme(R.style.MinionTheme);
-        } else if (Hawk.get(HawkConfig.THEME_SELECT, 0) == 5) {
-            setTheme(R.style.YagamiTheme);
-        } else {
-            setTheme(R.style.SakuraTheme);
-        }
+        setTheme(R.style.AppTheme_NoActionBar);
 
         super.onCreate(savedInstanceState);
         setContentView(getLayoutResID());

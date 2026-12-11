@@ -19,7 +19,6 @@ import com.github.tvbox.osc.core.search.TitleNormalizer;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
-import com.github.tvbox.osc.ui.activity.FastSearchActivity;
 import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.activity.SearchActivity;
 import com.github.tvbox.osc.ui.adapter.ContinueWatchingAdapter;
@@ -166,7 +165,7 @@ public class UserFragment extends BaseLazyFragment {
                 bundle.putString("sourceKey", vod.sourceKey);
                 if (vod.id.startsWith("msearch:")) {
                     bundle.putString("title", vod.name);
-                    jumpActivity(FastSearchActivity.class, bundle);
+                    jumpActivity(SearchActivity.class, bundle);
                 } else {
                     jumpActivity(DetailActivity.class, bundle);
                 }
@@ -178,10 +177,7 @@ public class UserFragment extends BaseLazyFragment {
             if (ApiConfig.get().getSourceBeanList().isEmpty()) return false;
             Movie.Video vod = (Movie.Video) adapter.getItem(position);
             if (vod == null) return false;
-            Intent newIntent = new Intent(mContext, FastSearchActivity.class);
-            newIntent.putExtra("title", vod.name);
-            newIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            mActivity.startActivity(newIntent);
+            openSearchForTitle(vod.name);
             return true;
         });
 
@@ -292,12 +288,7 @@ public class UserFragment extends BaseLazyFragment {
 
     private void openSearchForTitle(String title) {
         if (title == null || title.trim().isEmpty()) return;
-        Intent newIntent;
-        if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, false)) {
-            newIntent = new Intent(mContext, FastSearchActivity.class);
-        } else {
-            newIntent = new Intent(mContext, SearchActivity.class);
-        }
+        Intent newIntent = new Intent(mContext, SearchActivity.class);
         newIntent.putExtra("title", title);
         newIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         mActivity.startActivity(newIntent);

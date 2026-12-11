@@ -58,19 +58,16 @@ import com.github.tvbox.osc.ui.adapter.SeriesFlagAdapter;
 import com.github.tvbox.osc.ui.adapter.SeriesGroupAdapter;
 import com.github.tvbox.osc.ui.dialog.DescDialog;
 import com.github.tvbox.osc.ui.dialog.PushDialog;
-import com.github.tvbox.osc.ui.dialog.QuickSearchDialog;
 import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.ui.fragment.PlayFragment;
 import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
-import com.github.tvbox.osc.util.FeatureFlags;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.ImgUtil;
 import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SearchSessionController;
 import com.github.tvbox.osc.util.SubtitleHelper;
-import com.github.tvbox.osc.util.thunder.Thunder;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.AbsCallback;
@@ -108,18 +105,13 @@ public class DetailActivity extends BaseActivity {
     private ImageView ivThumb;
     private TextView tvName;
     private TextView tvYear;
-    private TextView tvSite;
     private TextView tvArea;
     private TextView tvLang;
     private TextView tvType;
     private TextView tvActor;
     private TextView tvDirector;
     private TextView tvDes;
-    private TextView tvDesc;
     private TextView tvPlay;
-    private TextView tvSort;
-    private TextView tvPush;
-    private TextView tvQuickSearch;
     private TextView tvCollect;
     private TextView tvMore;
     private TvRecyclerView mGridViewFlag;
@@ -148,8 +140,6 @@ public class DetailActivity extends BaseActivity {
     private HashMap<String, String> mCheckSources = null;
     private V7GridLayoutManager mGridViewLayoutMgr = null;
     private String preFlag = "";
-    private String searchTitle = "";
-    private final List<String> quickSearchWord = new ArrayList<>();
     private final SearchSessionController quickSearchController = new SearchSessionController("detail-search", "route_probe", false);
     private static final int MAX_DYNAMIC_ROUTES = 12;
     private static final int MAX_ROUTE_PROBE_SOURCES = 24;
@@ -175,14 +165,12 @@ public class DetailActivity extends BaseActivity {
     ViewGroup.LayoutParams windowsPreview = null;
     ViewGroup.LayoutParams windowsFull = null;
 
-    private final List<Movie.Video> quickSearchData = new ArrayList<>();
     private BroadcastReceiver pipActionReceiver;
     public static final String BROADCAST_ACTION = "VOD_CONTROL";
     public static final int BROADCAST_ACTION_PREV = 0;
     public static final int BROADCAST_ACTION_PLAYPAUSE = 1;
     public static final int BROADCAST_ACTION_NEXT = 2;
 
-    private ImageView tvPlayUrl;
     /**
      * Home键广播,用于触发后台服务
      */
@@ -265,19 +253,14 @@ public class DetailActivity extends BaseActivity {
         ivThumb.setVisibility(!showPreview ? View.VISIBLE : View.GONE);
         tvName = findViewById(R.id.tvName);
         tvYear = findViewById(R.id.tvYear);
-        tvSite = findViewById(R.id.tvSite);
         tvArea = findViewById(R.id.tvArea);
         tvLang = findViewById(R.id.tvLang);
         tvType = findViewById(R.id.tvType);
         tvActor = findViewById(R.id.tvActor);
         tvDirector = findViewById(R.id.tvDirector);
         tvDes = findViewById(R.id.tvDes);
-        tvDesc = findViewById(R.id.tvDesc);
         tvPlay = findViewById(R.id.tvPlay);
-        tvSort = findViewById(R.id.tvSort);
-        tvPush = findViewById(R.id.tvPush);
         tvCollect = findViewById(R.id.tvCollect);
-        tvQuickSearch = findViewById(R.id.tvQuickSearch);
         tvMore = findViewById(R.id.tvMore);
         View.OnFocusChangeListener actionFocusListener = new View.OnFocusChangeListener() {
             private long lastFocusAt = 0L;
@@ -292,12 +275,10 @@ public class DetailActivity extends BaseActivity {
             }
         };
         tvPlay.setOnFocusChangeListener(actionFocusListener);
-        tvQuickSearch.setOnFocusChangeListener(actionFocusListener);
         tvCollect.setOnFocusChangeListener(actionFocusListener);
         if (tvMore != null) {
             tvMore.setOnFocusChangeListener(actionFocusListener);
         }
-        tvPlayUrl = findViewById(R.id.tvPlayUrl);
         mEmptyPlayList = findViewById(R.id.mEmptyPlaylist);
         mGridView = findViewById(R.id.mGridView);
         mGridView.setHasFixedSize(false);
@@ -329,33 +310,6 @@ public class DetailActivity extends BaseActivity {
         seriesGroupAdapter = new SeriesGroupAdapter();
         mSeriesGroupView.setAdapter(seriesGroupAdapter);
 
-        tvSort.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (vodInfo != null && vodInfo.seriesMap.size() > 0) {
-                    vodInfo.reverseSort = !vodInfo.reverseSort;
-                    preFlag = "";
-                    if (vodInfo.seriesMap.get(vodInfo.playFlag).size() > vodInfo.getplayIndex()) {
-                        vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.getplayIndex()).selected = false;
-                    }
-                    vodInfo.reverse();
-                    if (vodInfo.seriesMap.get(vodInfo.playFlag).size() > vodInfo.getplayIndex()) {
-                        vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.getplayIndex()).selected = true;
-                    }
-                    refreshList();
-                    insertVod(firstsourceKey, vodInfo);
-                    updateSortButtonText();
-                }
-            }
-        });
-
-        tvPush.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                PushDialog pushDialog = new PushDialog(mContext);
-                pushDialog.show();
-            }
-        });
         tvPlay.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -382,17 +336,6 @@ public class DetailActivity extends BaseActivity {
                 toggleFullPreview();
             }
         });
-        tvQuickSearch.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startQuickSearch();
-                QuickSearchDialog quickSearchDialog = new QuickSearchDialog(DetailActivity.this);
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH, quickSearchData));
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, quickSearchWord));
-                quickSearchDialog.show();
-                quickSearchDialog.setOnDismissListener(dialog -> cancelQuickSearch());
-            }
-        });
         tvCollect.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -406,46 +349,6 @@ public class DetailActivity extends BaseActivity {
                     Toast.makeText(DetailActivity.this, getString(R.string.det_fav_del), Toast.LENGTH_SHORT).show();
                     tvCollect.setText(getString(R.string.det_fav_unstar));
                 }
-            }
-        });
-        tvDesc.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        FastClickCheckUtil.check(v);
-                        DescDialog dialog = new DescDialog(mContext);
-                        //  dialog.setTip("内容简介");
-                        dialog.setDescribe(removeHtmlTag(mVideo.des));
-                        dialog.show();
-                    }
-                });
-            }
-        });
-
-        tvDesc.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        FastClickCheckUtil.check(v);
-                        ClipboardManager clipprofile = (ClipboardManager) DetailActivity.this.getSystemService(Context.CLIPBOARD_SERVICE);
-                        String cpContent = removeHtmlTag(mVideo.des);
-                        ClipData clipData = ClipData.newPlainText(null, cpContent);
-                        clipprofile.setPrimaryClip(clipData);
-                        Toast.makeText(DetailActivity.this, "已复制：" + cpContent, Toast.LENGTH_SHORT).show();
-                    }
-                });
-                return true;
-            }
-        });
-
-        tvPlayUrl.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                copyCurrentPlayUrl();
             }
         });
         if (tvMore != null) {
@@ -709,7 +612,6 @@ public class DetailActivity extends BaseActivity {
                     sourceKey = mVideo.sourceKey;
 
                     tvName.setText(mVideo.name);
-                    tvSite.setVisibility(View.GONE);
                     setMetaPlain(tvYear, mVideo.year == 0 ? "" : String.valueOf(mVideo.year));
                     setMetaPlain(tvArea, mVideo.area);
                     setMetaPlain(tvLang, mVideo.lang);
@@ -765,8 +667,6 @@ public class DetailActivity extends BaseActivity {
                         if (vodInfo.reverseSort) {
                             vodInfo.reverse();
                         }
-
-                        updateSortButtonText();
 
                         if (vodInfo.playFlag == null || !vodInfo.seriesMap.containsKey(vodInfo.playFlag)) {
                             vodInfo.playFlag = (String) vodInfo.seriesMap.keySet().toArray()[0];
@@ -1132,7 +1032,7 @@ public class DetailActivity extends BaseActivity {
                     descDialog.setDescribe(mVideo == null ? "" : removeHtmlTag(mVideo.des));
                     descDialog.show();
                 } else if (ACTION_SORT.equals(value)) {
-                    tvSort.performClick();
+                    toggleSeriesSort();
                 } else if (ACTION_PUSH.equals(value)) {
                     new PushDialog(mContext).show();
                 } else if (ACTION_COPY_URL.equals(value)) {
@@ -1158,9 +1058,21 @@ public class DetailActivity extends BaseActivity {
         dialog.show();
     }
 
-    private void updateSortButtonText() {
+    private void toggleSeriesSort() {
         if (vodInfo != null && vodInfo.seriesMap != null && vodInfo.seriesMap.size() > 0) {
-            tvSort.setText(vodInfo.reverseSort ? R.string.det_sort_normal : R.string.det_sort);
+            vodInfo.reverseSort = !vodInfo.reverseSort;
+            preFlag = "";
+            List<VodInfo.VodSeries> list = vodInfo.seriesMap.get(vodInfo.playFlag);
+            if (list != null && list.size() > vodInfo.getplayIndex()) {
+                list.get(vodInfo.getplayIndex()).selected = false;
+            }
+            vodInfo.reverse();
+            list = vodInfo.seriesMap.get(vodInfo.playFlag);
+            if (list != null && list.size() > vodInfo.getplayIndex()) {
+                list.get(vodInfo.getplayIndex()).selected = true;
+            }
+            refreshList();
+            insertVod(firstsourceKey, vodInfo);
         }
     }
 
@@ -1244,17 +1156,6 @@ public class DetailActivity extends BaseActivity {
                     insertVod(firstsourceKey, vodInfo);
                 }
             }
-        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_SELECT) {
-            if (event.obj != null) {
-                Movie.Video video = (Movie.Video) event.obj;
-                cancelQuickSearch();
-                loadDetail(video.id, video.sourceKey);
-            }
-        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_WORD_CHANGE) {
-            if (event.obj != null) {
-                String word = (String) event.obj;
-                switchSearchWord(word);
-            }
         } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_RESULT && quickSearchController.accepts(event.requestId)) {
             try {
                 quickSearchController.onSourceResult(event.obj == null ? null : (AbsXml) event.obj);
@@ -1303,67 +1204,8 @@ public class DetailActivity extends BaseActivity {
         }
     }
 
-    private void switchSearchWord(String word) {
-        cancelQuickSearch();
-        quickSearchData.clear();
-        searchTitle = word;
-        searchResult();
-    }
-
     private void initCheckedSourcesForSearch() {
         mCheckSources = SearchHelper.getSourcesForSearch();
-    }
-
-    private void startQuickSearch() {
-        cancelQuickSearch();
-        initCheckedSourcesForSearch();
-        quickSearchWord.clear();
-        searchTitle = mVideo.name;
-        quickSearchData.clear();
-        quickSearchWord.add(searchTitle);
-        long requestId = searchResult();
-        if (requestId == 0L) return;
-        quickSearchController.fetchTokensAsync(searchTitle, requestId, (tokens, tokenReqId) -> {
-            quickSearchWord.clear();
-            quickSearchWord.addAll(tokens);
-            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_WORD, new ArrayList<>(quickSearchWord)));
-        });
-    }
-
-    private long searchResult() {
-        final String title = searchTitle;
-        List<SourceBean> searchRequestList = new ArrayList<>(ApiConfig.get().getSourceBeanList());
-        SourceBean home = ApiConfig.get().getHomeSourceBean();
-        searchRequestList.remove(home);
-        if (home != null) searchRequestList.add(0, home);
-
-        List<String> siteKey = SearchSessionController.selectHealthySources(
-                searchRequestList, mCheckSources, true, title);
-        return quickSearchController.start(title, siteKey, false, false, sourceKey, vodId,
-                (key, query, requestId) -> sourceViewModel.getQuickSearch(key, query, requestId),
-                new SearchSessionController.ResultListener() {
-                    @Override
-                    public void onValidSourceItems(List<Movie.Video> validItems) {
-                        // Detail quick search dispatches ranked batches to QuickSearchDialog.
-                    }
-
-                    @Override
-                    public void onInitialFlush(List<Movie.Video> rankedBatch) {
-                        quickSearchData.addAll(rankedBatch);
-                        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH, rankedBatch));
-                    }
-
-                    @Override
-                    public void onLateAppend(List<Movie.Video> additionalItems) {
-                        quickSearchData.addAll(additionalItems);
-                        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH, additionalItems));
-                    }
-
-                    @Override
-                    public void onAllFinished(boolean anyResultsDelivered) {
-                        // QuickSearchDialog keeps accumulated items.
-                    }
-                });
     }
 
     private void cancelQuickSearch() {
@@ -1420,7 +1262,6 @@ public class DetailActivity extends BaseActivity {
         OkGo.getInstance().cancelTag("detail");
         OkGo.getInstance().cancelTag("pushVod");
         EventBus.getDefault().unregister(this);
-        if (!showPreview && FeatureFlags.isThunderEnabled()) Thunder.stop(true);
     }
 
     @Override

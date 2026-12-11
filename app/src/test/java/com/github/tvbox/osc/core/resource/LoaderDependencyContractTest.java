@@ -18,13 +18,15 @@ public class LoaderDependencyContractTest {
         assertFalse(api.contains("activity.getString(R.string.app_source)"));
     }
 
-    @Test public void quickJsAdaptersCancelOnlyTheirRegisteredCalls() throws Exception {
-        String jsSpider = read("src/main/java/com/github/tvbox/osc/util/js/JsSpider.java");
-        String spiderJs = read("src/main/java/com/github/tvbox/osc/util/js/SpiderJS.java");
-        assertTrue(jsSpider.contains("current.cancelRequests()"));
-        assertTrue(spiderJs.contains("current.cancelRequests()"));
-        assertFalse(jsSpider.contains("Connect.cancelByTag"));
-        assertFalse(spiderJs.contains("Connect.cancelByTag"));
+    @Test public void quickJsAndWebViewSniffingStayRemoved() {
+        for (String removed : new String[]{
+                "src/main/java/com/github/catvod/crawler/JsLoader.java",
+                "src/main/java/com/github/tvbox/osc/util/js/JsSpider.java",
+                "src/main/java/com/github/tvbox/osc/util/js/SpiderJS.java",
+                "src/main/java/com/github/tvbox/osc/util/XWalkUtils.java"}) {
+            assertFalse("removed runtime must stay absent: " + removed,
+                    new File(removed).exists() || new File("app", removed).exists());
+        }
     }
 
     private static String read(String relative) throws Exception {

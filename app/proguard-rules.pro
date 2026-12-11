@@ -127,13 +127,6 @@
     void *(**On*Event);
     void *(**On*Listener);
 }
-#xwalk
--keep class org.xwalk.core.** { *; }
--keep class org.crosswalk.engine.** { *; }
--keep class org.chromium.** { *; }
--dontwarn android.view.**
--dontwarn android.media.**
--dontwarn org.chromium.**
 #okhttp
 -dontwarn okhttp3.**
 #okio
@@ -174,36 +167,17 @@
 -keepclassmembers class * extends org.greenrobot.eventbus.util.ThrowableFailureEvent {
     <init>(java.lang.Throwable);
 }
-#bugly
--dontwarn com.tencent.bugly.**
--keep public class com.tencent.bugly.**{*;}
--keep class android.support.**{*;}
-
 #dkplayer
 -keep class com.dueeeke.videoplayer.** { *; }
 -dontwarn com.dueeeke.videoplayer.**
 
-# IjkPlayer
--keep class tv.danmaku.ijk.** { *; }
--dontwarn tv.danmaku.ijk.**
-
 # ExoPlayer
--keep class com.google.androidx.media3.exoplayer.** { *; }
--dontwarn com.google.androidx.media3.exoplayer.**
 -keep class androidx.media3.exoplayer.** { *; }
 -dontwarn androidx.media3.exoplayer.**
-
-# sardine webdav
--keep class com.thegrizzlylabs.sardineandroid.** { *; }
--dontwarn com.thegrizzlylabs.sardineandroid.**
 
 # filepicker
 -keep class com.obsez.android.lib.filechooser.** { *; }
 -dontwarn com.obsez.android.lib.filechooser.**
-
-# jcifs (smb)
--keep class jcifs.** { *; }
--dontwarn jcifs.**
 
 # 实体类和接口数据模型：Gson/XStream/Room/缓存反序列化依赖原字段名。
 -keep class com.github.tvbox.osc.bean.** { *; }
@@ -211,31 +185,11 @@
 -keep class com.github.tvbox.osc.ui.fragment.homes.**{*;}
 #CardView
 -keep class com.github.tvbox.osc.ui.tv.widget.card.**{*;}
-#ViewObj
--keep class com.github.tvbox.osc.ui.tv.widget.ViewObj{
-    <methods>;
-}
 
 -keep class com.github.catvod.crawler.*{*;}
 
-# magnet：解决模拟器推送 磁力链接 闪退
--keep class com.xunlei.downloadlib.** {*;}
-
-# quickjs引擎
--keep class com.whl.quickjs.** {*;}
-
-# 支持影视的ali相关的jar
-# Do not keep Gson wholesale; field/type adapter rules above are enough for reflection use.
-#-keep class com.google.gson.**{*;}
-# 某些类会反射调用zxing导致生成阿里云二维码报错
+# 某些类会反射调用zxing导致生成二维码报错
 -keep class com.google.zxing.** {*;}
-#阿里云播放器
--keep class com.alivc.**{*;}
--keep class com.aliyun.**{*;}
--keep class com.cicada.**{*;}
--dontwarn com.alivc.**
--dontwarn com.aliyun.**
--dontwarn com.cicada.**
 
 # Release logging cleanup.
 # Debug builds do not run R8, so diagnostics remain available during development.
@@ -321,17 +275,3 @@
 -dontwarn org.joda.time.format.ISODateTimeFormat
 -dontwarn org.kxml2.io.KXmlParser
 -dontwarn org.xmlpull.mxp1.MXParser
-
-# SimpleXML
--keep interface org.simpleframework.xml.core.Label { public *; }
--keep class * implements org.simpleframework.xml.core.Label { public *; }
--keep interface org.simpleframework.xml.core.Parameter { public *; }
--keep class * implements org.simpleframework.xml.core.Parameter { public *; }
--keep interface org.simpleframework.xml.core.Extractor { public *; }
--keep class * implements org.simpleframework.xml.core.Extractor { public *; }
--keepclassmembers,allowobfuscation class * { @org.simpleframework.xml.Path <fields>; }
--keepclassmembers,allowobfuscation class * { @org.simpleframework.xml.Root <fields>; }
--keepclassmembers,allowobfuscation class * { @org.simpleframework.xml.Text <fields>; }
--keepclassmembers,allowobfuscation class * { @org.simpleframework.xml.Element <fields>; }
--keepclassmembers,allowobfuscation class * { @org.simpleframework.xml.Attribute <fields>; }
--keepclassmembers,allowobfuscation class * { @org.simpleframework.xml.ElementList <fields>; }

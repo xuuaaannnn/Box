@@ -3,7 +3,6 @@ package com.github.tvbox.osc.core;
 import com.github.tvbox.osc.core.playback.BoundedPreparationQueue;
 import com.github.tvbox.osc.core.playback.PlaybackGeneration;
 import com.github.tvbox.osc.core.playback.PlaybackTriggerTimeline;
-import com.github.tvbox.osc.core.resource.BoundedCloseQueue;
 import com.github.tvbox.osc.core.source.FixUrlResolver;
 
 import org.junit.Test;
@@ -21,7 +20,6 @@ import static org.junit.Assert.fail;
 public class CoreNumericBoundaryTest {
     @Test public void queueAndTimelineCapacitiesRejectZeroNegativeAndMinPoison() throws Exception {
         for (int invalid : new int[]{0, -1, Integer.MIN_VALUE}) {
-            assertInvalidCapacity(invalid, () -> new BoundedCloseQueue(invalid, null));
             assertInvalidCapacity(invalid, () -> new BoundedPreparationQueue("numeric-boundary", invalid));
             assertInvalidCapacity(invalid, () -> new PlaybackTriggerTimeline(invalid));
         }

@@ -5,17 +5,10 @@
     android:layout_height="match_parent"
     android:background="@android:color/black">
 
-
     <com.github.tvbox.osc.player.MyVideoView
         android:id="@+id/mVideoView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
-
-    <master.flame.danmaku.ui.widget.DanmakuView
-        android:id="@+id/danmaku"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:visibility="gone" />
 
     <ProgressBar
         android:id="@+id/play_loading"
@@ -23,7 +16,8 @@
         android:layout_height="@dimen/vs_50"
         android:layout_gravity="center"
         android:indeterminateBehavior="repeat"
-        android:indeterminateDrawable="@drawable/anim_loading"
+        android:indeterminateTintMode="src_atop"
+        android:indeterminateTint="@color/cinema_focus_white"
         android:indeterminateOnly="true" />
 
     <ImageView
