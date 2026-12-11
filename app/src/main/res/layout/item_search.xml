@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Apple TV / Infuse Search result poster card -->
+<!-- Apple tvOS / Google TV Borderless Search result poster card -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
@@ -7,14 +7,14 @@
     android:clipToPadding="false"
     android:focusable="true"
     android:orientation="vertical"
-    android:padding="@dimen/vs_2">
+    android:padding="2mm">
 
     <FrameLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:background="@drawable/shape_thumb_radius"
         android:duplicateParentState="true"
-        android:padding="@dimen/vs_3">
+        android:padding="2mm">
 
         <FrameLayout
             android:layout_width="@dimen/vs_160"
@@ -31,36 +31,36 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="top|start"
-                android:layout_margin="@dimen/vs_8"
+                android:layout_margin="6mm"
                 android:background="@drawable/shape_thumb_year"
                 android:ellipsize="end"
                 android:gravity="center"
-                android:maxWidth="@dimen/vs_140"
-                android:paddingLeft="@dimen/vs_8"
-                android:paddingTop="@dimen/vs_2"
-                android:paddingRight="@dimen/vs_8"
-                android:paddingBottom="@dimen/vs_2"
+                android:maxWidth="136mm"
+                android:paddingLeft="6mm"
+                android:paddingTop="2mm"
+                android:paddingRight="6mm"
+                android:paddingBottom="2mm"
                 android:singleLine="true"
                 android:textColor="@color/cinema_text_primary"
-                android:textSize="@dimen/ts_14" />
+                android:textSize="@dimen/cinema_text_badge" />
 
             <TextView
                 android:id="@+id/tvNote"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom|end"
-                android:layout_margin="@dimen/vs_8"
+                android:layout_margin="6mm"
                 android:background="@drawable/shape_thumb_note"
                 android:ellipsize="end"
                 android:gravity="center"
-                android:maxWidth="@dimen/vs_140"
-                android:paddingLeft="@dimen/vs_8"
-                android:paddingTop="@dimen/vs_2"
-                android:paddingRight="@dimen/vs_8"
-                android:paddingBottom="@dimen/vs_2"
+                android:maxWidth="136mm"
+                android:paddingLeft="6mm"
+                android:paddingTop="2mm"
+                android:paddingRight="6mm"
+                android:paddingBottom="2mm"
                 android:singleLine="true"
                 android:textColor="@color/cinema_text_primary"
-                android:textSize="@dimen/ts_14" />
+                android:textSize="@dimen/cinema_text_badge" />
         </FrameLayout>
     </FrameLayout>
 
@@ -68,15 +68,15 @@
         android:id="@+id/tvName"
         android:layout_width="@dimen/vs_160"
         android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/vs_8"
+        android:layout_marginTop="6mm"
         android:duplicateParentState="true"
         android:ellipsize="marquee"
-        android:fontFamily="sans-serif-medium"
+        android:fontFamily="sans-serif"
         android:gravity="start|center_vertical"
         android:marqueeRepeatLimit="marquee_forever"
-        android:paddingLeft="@dimen/vs_4"
-        android:paddingRight="@dimen/vs_4"
+        android:paddingLeft="3mm"
+        android:paddingRight="3mm"
         android:singleLine="true"
         android:textColor="@color/cinema_card_title_selector"
-        android:textSize="@dimen/ts_18" />
+        android:textSize="@dimen/cinema_text_card" />
 </LinearLayout>

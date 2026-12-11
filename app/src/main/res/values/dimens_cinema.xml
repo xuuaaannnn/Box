@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Apple tvOS / Google TV Material 3 calibrated spatial & typographic tokens (1280x720 AutoSize mm) -->
+<resources>
+    <!-- Refined Type Scale -->
+    <dimen name="cinema_text_hero">30mm</dimen>
+    <dimen name="cinema_text_title">20mm</dimen>
+    <dimen name="cinema_text_nav">18mm</dimen>
+    <dimen name="cinema_text_section">16mm</dimen>
+    <dimen name="cinema_text_pill">15mm</dimen>
+    <dimen name="cinema_text_card">15mm</dimen>
+    <dimen name="cinema_text_meta">15mm</dimen>
+    <dimen name="cinema_text_body">14mm</dimen>
+    <dimen name="cinema_text_chip">14mm</dimen>
+    <dimen name="cinema_text_badge">12mm</dimen>
+    <dimen name="cinema_text_clock">16mm</dimen>
+
+    <!-- Sleek Control Heights & Radii -->
+    <dimen name="cinema_topbar_h">44mm</dimen>
+    <dimen name="cinema_nav_h">36mm</dimen>
+    <dimen name="cinema_icon_btn">36mm</dimen>
+    <dimen name="cinema_pill_h">38mm</dimen>
+    <dimen name="cinema_chip_h">34mm</dimen>
+    <dimen name="cinema_ep_h">36mm</dimen>
+    <dimen name="cinema_key_h">38mm</dimen>
+    <dimen name="cinema_input_h">40mm</dimen>
+    <dimen name="cinema_setting_row_h">44mm</dimen>
+
+    <dimen name="cinema_radius_pill">20mm</dimen>
+    <dimen name="cinema_radius_card">10mm</dimen>
+    <dimen name="cinema_radius_tile">8mm</dimen>
+    <dimen name="cinema_radius_badge">5mm</dimen>
+    <dimen name="cinema_focus_ring_w">1.5mm</dimen>
+
+    <!-- Balanced TV Overscan & Dock -->
+    <dimen name="cinema_page_margin_x">48mm</dimen>
+    <dimen name="cinema_search_dock_w">360mm</dimen>
+</resources>

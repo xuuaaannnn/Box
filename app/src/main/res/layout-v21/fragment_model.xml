@@ -35,14 +35,13 @@
 
                 <TextView
                     android:layout_width="wrap_content"
-                    android:layout_height="@dimen/vs_50"
+                    android:layout_height="@dimen/cinema_topbar_h"
                     android:drawablePadding="@dimen/vs_10"
                     android:fontFamily="sans-serif-medium"
                     android:gravity="center"
                     android:text="@string/act_settings"
                     android:textColor="@color/cinema_text_primary"
-                    android:textSize="@dimen/ts_34"
-                    android:textStyle="bold" />
+                    android:textSize="@dimen/cinema_text_hero" />
             </LinearLayout>
 
             <LinearLayout
@@ -166,11 +165,11 @@
 
                 </LinearLayout>
 
-                <!-- Tools & Sources quick row (moved from Home/Search clutter) -->
+                <!-- Tools & Routes quick row -->
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="@dimen/vs_50"
-                    android:layout_marginBottom="@dimen/vs_12"
+                    android:layout_height="@dimen/cinema_pill_h"
+                    android:layout_marginBottom="12mm"
                     android:focusable="false"
                     android:orientation="horizontal">
 
@@ -178,61 +177,61 @@
                         android:id="@+id/btnSettingSources"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
-                        android:layout_marginStart="@dimen/vs_5"
-                        android:layout_marginEnd="@dimen/vs_5"
+                        android:layout_marginStart="5mm"
+                        android:layout_marginEnd="5mm"
                         android:layout_weight="1"
-                        android:background="@drawable/shape_setting_model_focus"
+                        android:background="@drawable/cinema_pill_invert"
                         android:focusable="true"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
-                        android:text="搜索站点管理"
-                        android:textColor="@color/cinema_text_primary"
-                        android:textSize="@dimen/ts_20" />
+                        android:text="线路管理"
+                        android:textColor="@color/cinema_btn_text_selector"
+                        android:textSize="@dimen/cinema_text_pill" />
 
                     <TextView
                         android:id="@+id/btnSettingClearCache"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
-                        android:layout_marginStart="@dimen/vs_5"
-                        android:layout_marginEnd="@dimen/vs_5"
+                        android:layout_marginStart="5mm"
+                        android:layout_marginEnd="5mm"
                         android:layout_weight="1"
-                        android:background="@drawable/shape_setting_model_focus"
+                        android:background="@drawable/cinema_pill_invert"
                         android:focusable="true"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:text="清理缓存"
-                        android:textColor="@color/cinema_text_primary"
-                        android:textSize="@dimen/ts_20" />
+                        android:textColor="@color/cinema_btn_text_selector"
+                        android:textSize="@dimen/cinema_text_pill" />
 
                     <TextView
                         android:id="@+id/btnSettingDrive"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
-                        android:layout_marginStart="@dimen/vs_5"
-                        android:layout_marginEnd="@dimen/vs_5"
+                        android:layout_marginStart="5mm"
+                        android:layout_marginEnd="5mm"
                         android:layout_weight="1"
-                        android:background="@drawable/shape_setting_model_focus"
+                        android:background="@drawable/cinema_pill_invert"
                         android:focusable="true"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:text="网盘与文件"
-                        android:textColor="@color/cinema_text_primary"
-                        android:textSize="@dimen/ts_20" />
+                        android:textColor="@color/cinema_btn_text_selector"
+                        android:textSize="@dimen/cinema_text_pill" />
 
                     <TextView
                         android:id="@+id/btnSettingApps"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
-                        android:layout_marginStart="@dimen/vs_5"
-                        android:layout_marginEnd="@dimen/vs_5"
+                        android:layout_marginStart="5mm"
+                        android:layout_marginEnd="5mm"
                         android:layout_weight="1"
-                        android:background="@drawable/shape_setting_model_focus"
+                        android:background="@drawable/cinema_pill_invert"
                         android:focusable="true"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:text="本地应用"
-                        android:textColor="@color/cinema_text_primary"
-                        android:textSize="@dimen/ts_20" />
+                        android:textColor="@color/cinema_btn_text_selector"
+                        android:textSize="@dimen/cinema_text_pill" />
                 </LinearLayout>
 
                 <LinearLayout

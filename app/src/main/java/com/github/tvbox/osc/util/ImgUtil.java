@@ -16,9 +16,11 @@ import com.bumptech.glide.load.model.GlideUrl;
 import com.bumptech.glide.load.model.LazyHeaders;
 import com.bumptech.glide.load.resource.bitmap.CenterCrop;
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
+import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
 import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.RequestOptions;
 import com.bumptech.glide.request.target.Target;
+import com.bumptech.glide.request.transition.DrawableCrossFadeFactory;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.App;
@@ -160,6 +162,36 @@ public class ImgUtil {
                 .asBitmap()
                 .load(imageUrl)
                 .apply(opts)
+                .into(view);
+    }
+
+    /**
+     * Cross-fades a full-bleed ambient poster backdrop (960x540 RGB_565) with zero black flash
+     * by preserving the previous drawable as placeholder during transition.
+     */
+    public static void loadAmbientBackdrop(String url, ImageView view) {
+        if (view == null || TextUtils.isEmpty(url)) return;
+        String imageKey = getImageKey(url);
+        if (isFailedImageBlocked(imageKey)) return;
+        Object imageUrl = getUrl(url);
+        if (imageUrl == null) return;
+        android.graphics.drawable.Drawable previous = view.getDrawable();
+        RequestOptions opts = new RequestOptions()
+                .format(DecodeFormat.PREFER_RGB_565)
+                .diskCacheStrategy(getDiskCacheStrategy(4))
+                .override(960, 540)
+                .transform(new CenterCrop());
+        if (previous != null) {
+            opts = opts.placeholder(previous);
+        }
+        DrawableCrossFadeFactory crossFade = new DrawableCrossFadeFactory.Builder(320)
+                .setCrossFadeEnabled(true)
+                .build();
+        view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Glide.with(view.getContext())
+                .load(imageUrl)
+                .apply(opts)
+                .transition(DrawableTransitionOptions.withCrossFade(crossFade))
                 .into(view);
     }
 

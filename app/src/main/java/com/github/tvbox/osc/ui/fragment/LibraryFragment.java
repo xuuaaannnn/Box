@@ -16,6 +16,7 @@ import com.github.tvbox.osc.core.search.TitleNormalizer;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
 import com.github.tvbox.osc.ui.activity.DriveActivity;
+import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.activity.PushActivity;
 import com.github.tvbox.osc.ui.activity.SearchActivity;
 import com.github.tvbox.osc.ui.adapter.CollectAdapter;
@@ -89,6 +90,19 @@ public class LibraryFragment extends BaseLazyFragment {
                 long now = SystemClock.elapsedRealtime();
                 TvFocusAnimator.animateCardFocus(itemView, true, lastFocusAt);
                 lastFocusAt = now;
+                if (mActivity instanceof HomeActivity) {
+                    String pic = null;
+                    if (showCollect && collectAdapter != null && position >= 0 && position < collectAdapter.getData().size()) {
+                        VodCollect c = collectAdapter.getData().get(position);
+                        if (c != null) pic = c.pic;
+                    } else if (!showCollect && historyAdapter != null && position >= 0 && position < historyAdapter.getData().size()) {
+                        VodInfo h = historyAdapter.getData().get(position);
+                        if (h != null) pic = h.pic;
+                    }
+                    if (pic != null) {
+                        ((HomeActivity) mActivity).updateAmbientBackdrop(pic, false);
+                    }
+                }
             }
 
             @Override
@@ -174,8 +188,6 @@ public class LibraryFragment extends BaseLazyFragment {
         HawkConfig.hotVodDelete = false;
         tabHistory.setSelected(!collect);
         tabCollect.setSelected(collect);
-        tabHistory.setAlpha(collect ? 0.65f : 1.0f);
-        tabCollect.setAlpha(collect ? 1.0f : 0.65f);
         rvGrid.setAdapter(collect ? collectAdapter : historyAdapter);
         refreshCurrentSection();
     }

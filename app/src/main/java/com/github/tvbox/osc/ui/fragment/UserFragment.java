@@ -3,12 +3,12 @@ package com.github.tvbox.osc.ui.fragment;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseLazyFragment;
@@ -20,6 +20,7 @@ import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
 import com.github.tvbox.osc.ui.activity.FastSearchActivity;
+import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.activity.SearchActivity;
 import com.github.tvbox.osc.ui.adapter.ContinueWatchingAdapter;
 import com.github.tvbox.osc.ui.adapter.HomeHotVodAdapter;
@@ -47,12 +48,17 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import me.jessyan.autosize.utils.AutoSizeUtils;
+
 /**
- * Apple TV / Infuse direct-to-content Home feed:
- * Section 1: "继续观看" (16:9 Up Next rail, auto-hidden when empty)
- * Section 2: "当下热播" (clean poster shelf or 5-column poster wall when Up Next is empty)
+ * Apple TV+ / Google TV ambient-stage Home feed:
+ * Full-bleed cross-fading backdrop + Hero spotlight + Up Next rail + Trending shelf.
  */
 public class UserFragment extends BaseLazyFragment {
+    private LinearLayout llHeroSpotlight;
+    private TextView tvHeroBadge;
+    private TextView tvHeroTitle;
+    private TextView tvHeroSubtitle;
     private LinearLayout llContinueSection;
     private TextView tvContinueHint;
     private TvRecyclerView rvContinueWatching;
@@ -74,11 +80,16 @@ public class UserFragment extends BaseLazyFragment {
     public void onFragmentResume() {
         super.onFragmentResume();
         refreshContinueWatching();
+        primeInitialSpotlight(false);
     }
 
     @Override
     protected void init() {
         EventBus.getDefault().register(this);
+        llHeroSpotlight = findViewById(R.id.llHeroSpotlight);
+        tvHeroBadge = findViewById(R.id.tvHeroBadge);
+        tvHeroTitle = findViewById(R.id.tvHeroTitle);
+        tvHeroSubtitle = findViewById(R.id.tvHeroSubtitle);
         llContinueSection = findViewById(R.id.llContinueSection);
         tvContinueHint = findViewById(R.id.tvContinueHint);
         rvContinueWatching = findViewById(R.id.rvContinueWatching);
@@ -102,6 +113,10 @@ public class UserFragment extends BaseLazyFragment {
                 long now = SystemClock.elapsedRealtime();
                 TvFocusAnimator.animateCardFocus(itemView, true, lastFocusAt);
                 lastFocusAt = now;
+                VodInfo info = continueWatchingAdapter.getItem(position);
+                if (info != null) {
+                    applySpotlight(info);
+                }
             }
 
             @Override
@@ -137,9 +152,9 @@ public class UserFragment extends BaseLazyFragment {
             return true;
         });
 
-        // Trending Now (5-col wall when no history; horizontal shelf when Continue Watching is visible)
+        // Trending Now (6-col wall when no history; sleek horizontal shelf when Continue Watching is visible)
         tvHotListForGrid.setHasFixedSize(true);
-        tvHotListForGrid.setLayoutManager(new V7GridLayoutManager(this.mContext, 5));
+        tvHotListForGrid.setLayoutManager(new V7GridLayoutManager(this.mContext, 6));
         homeHotVodAdapter = new HomeHotVodAdapter(null, "");
         homeHotVodAdapter.setOnItemClickListener((adapter, view, position) -> {
             if (ApiConfig.get().getSourceBeanList().isEmpty()) return;
@@ -183,6 +198,10 @@ public class UserFragment extends BaseLazyFragment {
                 long now = SystemClock.elapsedRealtime();
                 TvFocusAnimator.animateCardFocus(itemView, true, lastFocusAt);
                 lastFocusAt = now;
+                Movie.Video vod = homeHotVodAdapter.getItem(position);
+                if (vod != null) {
+                    applySpotlight(vod);
+                }
             }
 
             @Override
@@ -196,6 +215,79 @@ public class UserFragment extends BaseLazyFragment {
 
         refreshContinueWatching();
         initHomeHotVod(homeHotVodAdapter);
+    }
+
+    private void applySpotlight(VodInfo info) {
+        if (info == null) return;
+        if (tvHeroBadge != null) {
+            String note = info.playNote == null ? "" : info.playNote.trim();
+            tvHeroBadge.setText(note.isEmpty() ? "继续观看" : ("继续观看 · " + note));
+        }
+        if (tvHeroTitle != null) {
+            tvHeroTitle.setText(info.name == null ? "" : info.name.trim());
+        }
+        if (tvHeroSubtitle != null) {
+            StringBuilder sub = new StringBuilder();
+            if (info.year > 0) sub.append(info.year);
+            if (!TextUtils.isEmpty(info.area)) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append(info.area.trim());
+            }
+            if (!TextUtils.isEmpty(info.type)) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append(info.type.trim());
+            }
+            if (sub.length() == 0) {
+                sub.append("按确定键继续播放 · 长按可移除记录");
+            }
+            tvHeroSubtitle.setText(sub.toString());
+        }
+        if (mActivity instanceof HomeActivity) {
+            ((HomeActivity) mActivity).updateAmbientBackdrop(info.pic, true);
+        }
+    }
+
+    private void applySpotlight(Movie.Video vod) {
+        if (vod == null) return;
+        if (tvHeroBadge != null) {
+            String rate = vod.note == null ? "" : vod.note.trim();
+            if (!rate.isEmpty()) {
+                tvHeroBadge.setText("★ " + rate + " · 当下热播");
+            } else {
+                tvHeroBadge.setText("当下热播");
+            }
+        }
+        if (tvHeroTitle != null) {
+            tvHeroTitle.setText(vod.name == null ? "" : vod.name.trim());
+        }
+        if (tvHeroSubtitle != null) {
+            StringBuilder sub = new StringBuilder();
+            if (!TextUtils.isEmpty(vod.director)) {
+                sub.append("导演：").append(vod.director.trim());
+            }
+            if (!TextUtils.isEmpty(vod.actor)) {
+                if (sub.length() > 0) sub.append("  ·  ");
+                sub.append("主演：").append(vod.actor.trim());
+            }
+            if (sub.length() == 0) {
+                sub.append("热门精选 · 按确定键检索直连播放线路");
+            }
+            tvHeroSubtitle.setText(sub.toString());
+        }
+        if (mActivity instanceof HomeActivity) {
+            ((HomeActivity) mActivity).updateAmbientBackdrop(vod.pic, true);
+        }
+    }
+
+    private void primeInitialSpotlight(boolean force) {
+        if (!force && tvHeroTitle != null && !TextUtils.isEmpty(tvHeroTitle.getText())) {
+            return;
+        }
+        if (continueWatchingAdapter != null && !continueWatchingAdapter.getData().isEmpty()) {
+            applySpotlight(continueWatchingAdapter.getData().get(0));
+        } else if (homeHotVodAdapter != null && !homeHotVodAdapter.getData().isEmpty()) {
+            applySpotlight(homeHotVodAdapter.getData().get(0));
+        }
     }
 
     private void openSearchForTitle(String title) {
@@ -221,13 +313,20 @@ public class UserFragment extends BaseLazyFragment {
             llContinueSection.setVisibility(View.VISIBLE);
             tvHotListForLine.setVisibility(View.VISIBLE);
             tvHotListForGrid.setVisibility(View.GONE);
+            if (llHeroSpotlight != null && mContext != null) {
+                llHeroSpotlight.setPadding(0, AutoSizeUtils.mm2px(mContext, 6), 0, AutoSizeUtils.mm2px(mContext, 4));
+            }
         } else {
             continueWatchingAdapter.setNewData(new ArrayList<>());
             llContinueSection.setVisibility(View.GONE);
             tvHotListForLine.setVisibility(View.GONE);
             tvHotListForGrid.setVisibility(View.VISIBLE);
+            if (llHeroSpotlight != null && mContext != null) {
+                llHeroSpotlight.setPadding(0, AutoSizeUtils.mm2px(mContext, 36), 0, AutoSizeUtils.mm2px(mContext, 22));
+            }
         }
         updateContinueHint();
+        primeInitialSpotlight(false);
     }
 
     private static List<VodInfo> deduplicateHistory(List<VodInfo> raw, int limit) {
@@ -263,6 +362,7 @@ public class UserFragment extends BaseLazyFragment {
                 String json = Hawk.get("home_hot", "");
                 if (!json.isEmpty()) {
                     adapter.setNewData(loadHots(json));
+                    primeInitialSpotlight(false);
                     return;
                 }
             }
@@ -274,7 +374,10 @@ public class UserFragment extends BaseLazyFragment {
                     String netJson = response.body();
                     Hawk.put("home_hot_day", today);
                     Hawk.put("home_hot", netJson);
-                    mActivity.runOnUiThread(() -> adapter.setNewData(loadHots(netJson)));
+                    mActivity.runOnUiThread(() -> {
+                        adapter.setNewData(loadHots(netJson));
+                        primeInitialSpotlight(false);
+                    });
                 }
 
                 @Override
@@ -296,13 +399,31 @@ public class UserFragment extends BaseLazyFragment {
                 JsonObject obj = (JsonObject) ele;
                 Movie.Video vod = new Movie.Video();
                 vod.name = obj.get("title").getAsString();
-                vod.note = obj.get("rate").getAsString();
+                vod.note = obj.has("rate") && !obj.get("rate").isJsonNull() ? obj.get("rate").getAsString() : "";
                 vod.pic = obj.get("cover").getAsString() + "@User-Agent=" + UA.random() + "@Referer=https://www.douban.com/";
+                vod.actor = joinJsonArray(obj, "casts", 3);
+                vod.director = joinJsonArray(obj, "directors", 2);
                 result.add(vod);
             }
         } catch (Throwable ignored) {
         }
         return result;
+    }
+
+    private static String joinJsonArray(JsonObject obj, String field, int max) {
+        if (obj == null || !obj.has(field) || !obj.get(field).isJsonArray()) return "";
+        JsonArray arr = obj.getAsJsonArray(field);
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        for (JsonElement el : arr) {
+            if (el == null || el.isJsonNull()) continue;
+            String val = el.getAsString().trim();
+            if (val.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(" / ");
+            sb.append(val);
+            if (++count >= max) break;
+        }
+        return sb.toString();
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)

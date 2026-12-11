@@ -50,8 +50,8 @@
 
     // Settings Menu Page //
     <string name="mn_config">配置地址</string>
-    <string name="mn_home">数据源</string>
-    <string name="mn_home_show">数据源显示</string>
+    <string name="mn_home">默认片库</string>
+    <string name="mn_home_show">片库标签</string>
     <string name="mn_home_type">推荐</string>
     <string name="mn_icon">按钮位置</string>
     <string name="mn_history_num">历史条数</string>
@@ -78,7 +78,7 @@
     <string name="mn_fastsearch">聚搜</string>
 
     // Settings Dialog Pop-Up //
-    <string name="dia_source">请选择数据源</string>
+    <string name="dia_source">请选择默认片库</string>
     <string name="dia_hm_type">请选择列表数据</string>
     <string name="dia_hm_icon">首页按钮位置</string>
     <string name="dia_history">历史条数保留</string>
@@ -139,7 +139,7 @@
 
     // Search Page //
     <string name="search_input">输入内容不能为空</string>
-    <string name="search_site">没有指定搜索源</string>
+    <string name="search_site">暂无可用线路</string>
     <string name="search_checkAll">全选</string>
     <string name="search_clearAll">全不选</string>
 
@@ -148,7 +148,7 @@
     <string name="fs_results">搜索结果</string>
     <string name="global_search">全局搜索</string>
     <string name="search">搜索</string>
-    <string name="Select_source">选择搜索源</string>
+    <string name="Select_source">线路管理</string>
 
     // VOD //
     <string name="vod_audio">切换音轨</string>

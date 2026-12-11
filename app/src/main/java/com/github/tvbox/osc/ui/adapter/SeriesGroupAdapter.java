@@ -17,14 +17,12 @@ public class SeriesGroupAdapter extends BaseQuickAdapter<VodSeriesGroup, BaseVie
 
     @Override
     protected void convert(BaseViewHolder helper, VodSeriesGroup item) {
+        helper.itemView.setSelected(item.selected);
         TextView tvSeries = helper.getView(R.id.tvSeriesFlag);
         View select = helper.getView(R.id.tvSeriesFlagSelect);
-        if (item.selected) {
-            select.setVisibility(View.VISIBLE);
-        } else {
-            select.setVisibility(View.GONE);
+        if (select != null) {
+            select.setVisibility(item.selected ? View.VISIBLE : View.GONE);
         }
         tvSeries.setText(item.name);
     }
-
 }

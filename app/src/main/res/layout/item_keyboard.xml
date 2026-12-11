@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Apple TV / Infuse Search keypad tile -->
+<!-- Apple tvOS / Google TV Borderless floating search key -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="@dimen/vs_45"
+    android:layout_height="@dimen/cinema_key_h"
     android:layout_gravity="center"
-    android:layout_margin="@dimen/vs_3"
-    android:background="@drawable/shape_user_focus"
+    android:layout_margin="2mm"
+    android:background="@drawable/cinema_key_minimal"
     android:focusable="true">
 
     <TextView
@@ -13,9 +13,10 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_gravity="center"
+        android:duplicateParentState="true"
         android:fontFamily="sans-serif-medium"
         android:gravity="center"
         android:textAlignment="gravity"
-        android:textColor="@color/cinema_text_primary"
-        android:textSize="@dimen/ts_20" />
+        android:textColor="@color/cinema_btn_text_selector"
+        android:textSize="16mm" />
 </FrameLayout>

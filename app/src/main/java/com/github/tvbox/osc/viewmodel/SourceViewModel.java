@@ -604,18 +604,24 @@ public class SourceViewModel extends ViewModel {
 
     // searchContent
     public void getSearch(String sourceKey, String wd, long requestId) {
-        executeSearch(sourceKey, wd, requestId, false);
+        executeSearch(sourceKey, wd, requestId, false, false);
     }
 
     // quickSearchContent
     public void getQuickSearch(String sourceKey, String wd, long requestId) {
-        executeSearch(sourceKey, wd, requestId, true);
+        executeSearch(sourceKey, wd, requestId, true, false);
     }
 
-    private void executeSearch(final String sourceKey, final String wd, final long requestId, final boolean quick) {
+    /** Lightweight cross-site route discovery allowed during Detail preview playback (HTTP CMS + cache). */
+    public void probeRoutes(String sourceKey, String wd, long requestId) {
+        executeSearch(sourceKey, wd, requestId, true, true);
+    }
+
+    private void executeSearch(final String sourceKey, final String wd, final long requestId,
+                               final boolean quick, final boolean allowDuringPlayback) {
         final int eventType = quick ? RefreshEvent.TYPE_QUICK_SEARCH_RESULT : RefreshEvent.TYPE_SEARCH_RESULT;
         final MutableLiveData<AbsXml> targetLive = quick ? quickSearchResult : searchResult;
-        if (PlaybackResourceGuard.isExclusive()) {
+        if (!allowDuringPlayback && PlaybackResourceGuard.isExclusive()) {
             EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
             return;
         }
@@ -631,6 +637,10 @@ public class SourceViewModel extends ViewModel {
         }
         final int type = sourceBean.getType();
         if (type == 3) {
+            if (allowDuringPlayback && PlaybackResourceGuard.isExclusive()) {
+                EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
+                return;
+            }
             try {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
                 String search = sp.searchContent(wd, quick);
@@ -652,17 +662,17 @@ public class SourceViewModel extends ViewModel {
                 EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
             }
         } else if (type == 0 || type == 1 || type == 4) {
-            executeHttpSearch(sourceBean, wd, requestId, quick, 0);
+            executeHttpSearch(sourceBean, wd, requestId, quick, allowDuringPlayback, 0);
         } else {
             EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));
         }
     }
 
     private void executeHttpSearch(final SourceBean sourceBean, final String wd, final long requestId,
-                                   final boolean quick, final int attempt) {
+                                   final boolean quick, final boolean allowDuringPlayback, final int attempt) {
         final int eventType = quick ? RefreshEvent.TYPE_QUICK_SEARCH_RESULT : RefreshEvent.TYPE_SEARCH_RESULT;
         final MutableLiveData<AbsXml> targetLive = quick ? quickSearchResult : searchResult;
-        final String tag = quick ? "quick_search" : "search";
+        final String tag = allowDuringPlayback ? "route_probe" : (quick ? "quick_search" : "search");
         final int type = sourceBean.getType();
 
         com.lzy.okgo.request.GetRequest<String> request = OkGo.<String>get(sourceBean.getApi())
@@ -720,8 +730,9 @@ public class SourceViewModel extends ViewModel {
                 Throwable err = response == null ? null : response.getException();
                 boolean canceled = rawCall != null && rawCall.isCanceled();
                 boolean transientIo = err instanceof java.io.IOException && !canceled;
-                if (transientIo && attempt < SEARCH_MAX_TRANSIENT_RETRIES && !PlaybackResourceGuard.isExclusive()) {
-                    executeHttpSearch(sourceBean, wd, requestId, quick, attempt + 1);
+                if (transientIo && attempt < SEARCH_MAX_TRANSIENT_RETRIES
+                        && (allowDuringPlayback || !PlaybackResourceGuard.isExclusive())) {
+                    executeHttpSearch(sourceBean, wd, requestId, quick, allowDuringPlayback, attempt + 1);
                     return;
                 }
                 EventBus.getDefault().post(new RefreshEvent(eventType, null, requestId));

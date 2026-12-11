@@ -43,6 +43,7 @@ import com.github.tvbox.osc.ui.tv.widget.NoScrollViewPager;
 import com.github.tvbox.osc.util.AppManager;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.util.ImgUtil;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.orhanobut.hawk.Hawk;
@@ -70,6 +71,9 @@ public class HomeActivity extends BaseActivity {
     private static Resources res;
 
     private View currentView;
+    private ImageView ivHomeBackdrop;
+    private String lastBackdropUrl = "";
+    private Runnable pendingBackdropRunnable;
     private LinearLayout contentLayout;
     private ImageView tvFind;
     private LinearLayout tvLiveTop;
@@ -127,6 +131,7 @@ public class HomeActivity extends BaseActivity {
     }
 
     private void initView() {
+        this.ivHomeBackdrop = findViewById(R.id.ivHomeBackdrop);
         this.tvFind = findViewById(R.id.tvFind);
         this.tvLiveTop = findViewById(R.id.tvLiveTop);
         this.tvMenu = findViewById(R.id.tvMenu);
@@ -158,12 +163,8 @@ public class HomeActivity extends BaseActivity {
             public void onItemPreSelected(TvRecyclerView tvRecyclerView, View view, int position) {
                 if (view != null) {
                     TvFocusAnimator.animatePillFocus(view, false, lastSortFocusAt);
-                    TextView textView = view.findViewById(R.id.tvTitle);
                     boolean keepActive = (position == currentSelected);
-                    textView.getPaint().setFakeBoldText(keepActive);
-                    textView.setTextColor(HomeActivity.this.getResources().getColor(
-                            keepActive ? R.color.cinema_text_primary : R.color.cinema_text_secondary));
-                    textView.invalidate();
+                    view.setActivated(keepActive);
                     if (!keepActive) {
                         view.findViewById(R.id.tvFilter).setVisibility(View.GONE);
                     }
@@ -178,10 +179,7 @@ public class HomeActivity extends BaseActivity {
                     long now = SystemClock.elapsedRealtime();
                     TvFocusAnimator.animatePillFocus(view, true, lastSortFocusAt);
                     lastSortFocusAt = now;
-                    TextView textView = view.findViewById(R.id.tvTitle);
-                    textView.getPaint().setFakeBoldText(true);
-                    textView.setTextColor(HomeActivity.this.getResources().getColor(R.color.cinema_text_primary));
-                    textView.invalidate();
+                    view.setActivated(true);
                     if (position == -1) {
                         position = 0;
                         HomeActivity.this.mGridView.setSelection(0);
@@ -528,13 +526,37 @@ public class HomeActivity extends BaseActivity {
         }
     }
 
+    public void updateAmbientBackdrop(String picUrl, boolean heroEmphasis) {
+        if (ivHomeBackdrop == null || isFinishing() || isDestroyed()) return;
+        float targetAlpha = heroEmphasis ? 0.78f : 0.42f;
+        if (Math.abs(ivHomeBackdrop.getAlpha() - targetAlpha) > 0.02f) {
+            ivHomeBackdrop.animate().alpha(targetAlpha).setDuration(240).start();
+        }
+        if (picUrl == null || picUrl.trim().isEmpty()) return;
+        final String trimmed = picUrl.trim();
+        if (trimmed.equals(lastBackdropUrl)) return;
+        if (pendingBackdropRunnable != null) {
+            mHandler.removeCallbacks(pendingBackdropRunnable);
+        }
+        pendingBackdropRunnable = () -> {
+            pendingBackdropRunnable = null;
+            if (isFinishing() || isDestroyed() || ivHomeBackdrop == null) return;
+            lastBackdropUrl = trimmed;
+            ImgUtil.loadAmbientBackdrop(trimmed, ivHomeBackdrop);
+        };
+        mHandler.postDelayed(pendingBackdropRunnable, 90L);
+    }
+
     private void showFilterIcon(int count) {
         if (currentView == null) return;
         boolean activated = count > 0;
         ImageView imgView = currentView.findViewById(R.id.tvFilter);
         if (imgView != null) {
             imgView.setVisibility(View.VISIBLE);
-            imgView.setColorFilter(activated ? getResources().getColor(R.color.cinema_badge_gold) : Color.WHITE);
+            int tint = activated
+                    ? getResources().getColor(R.color.cinema_badge_gold)
+                    : getResources().getColor(currentView.isFocused() ? R.color.cinema_text_on_light : R.color.cinema_text_primary);
+            imgView.setColorFilter(tint);
         }
     }
 
@@ -549,17 +571,19 @@ public class HomeActivity extends BaseActivity {
                     if (mGridView.getLayoutManager() != null) {
                         View prevView = mGridView.getLayoutManager().findViewByPosition(prevSelected);
                         if (prevView != null) {
-                            TextView prevTv = prevView.findViewById(R.id.tvTitle);
-                            if (prevTv != null) {
-                                prevTv.getPaint().setFakeBoldText(false);
-                                prevTv.setTextColor(HomeActivity.this.getResources().getColor(R.color.cinema_text_secondary));
-                                prevTv.invalidate();
-                            }
+                            prevView.setActivated(false);
                             View prevFilter = prevView.findViewById(R.id.tvFilter);
                             if (prevFilter != null) prevFilter.setVisibility(View.GONE);
                         }
+                        View newView = mGridView.getLayoutManager().findViewByPosition(currentSelected);
+                        if (newView != null) {
+                            newView.setActivated(true);
+                        }
                     }
                     mViewPager.setCurrentItem(sortFocused, false);
+                    if (ivHomeBackdrop != null) {
+                        ivHomeBackdrop.animate().alpha(sortFocused == 0 ? 0.78f : 0.42f).setDuration(240).start();
+                    }
                 }
             }
         }

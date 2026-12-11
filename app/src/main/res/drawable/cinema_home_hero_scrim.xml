@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Apple TV+ / Google TV 3-layer asymmetric cinema vignette: crisp text on left/bottom, luminous full-bleed poster on upper-right -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Left-to-right reading scrim: protects Hero title & left cards while opening right 60% to full-bleed artwork -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="#A8090C12"
+                android:centerX="0.42"
+                android:endColor="#18090C12"
+                android:startColor="#F2080B10"
+                android:type="linear" />
+        </shape>
+    </item>
+    <!-- Bottom-to-top shelf scrim: anchors poster rows cleanly over velvet obsidian -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="90"
+                android:centerColor="#B8090C12"
+                android:centerY="0.48"
+                android:endColor="#12090C12"
+                android:startColor="#FA080B10"
+                android:type="linear" />
+        </shape>
+    </item>
+    <!-- Whisper top nav-bar protection -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#1A080B10"
+                android:centerY="0.18"
+                android:endColor="#00080B10"
+                android:startColor="#80080B10"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

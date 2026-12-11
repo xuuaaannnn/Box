@@ -11,9 +11,8 @@ import com.github.tvbox.osc.bean.VodInfo;
 import java.util.ArrayList;
 
 /**
- * @author pj567
- * @date :2020/12/22
- * @description:
+ * Unified playback route chip adapter (combines local direct routes + dynamically discovered
+ * network routes into one seamless "线路 1 / 线路 2 / 线路 3..." strip with zero technical jargon).
  */
 public class SeriesFlagAdapter extends BaseQuickAdapter<VodInfo.VodSeriesFlag, BaseViewHolder> {
     public SeriesFlagAdapter() {
@@ -22,30 +21,14 @@ public class SeriesFlagAdapter extends BaseQuickAdapter<VodInfo.VodSeriesFlag, B
 
     @Override
     protected void convert(BaseViewHolder helper, VodInfo.VodSeriesFlag item) {
+        View root = helper.itemView;
         TextView tvSeries = helper.getView(R.id.tvSeriesFlag);
         View select = helper.getView(R.id.tvSeriesFlagSelect);
-        if (item.selected) {
-            select.setVisibility(View.VISIBLE);
-        } else {
-            select.setVisibility(View.GONE);
+        root.setSelected(item.selected);
+        if (select != null) {
+            select.setVisibility(item.selected ? View.VISIBLE : View.GONE);
         }
         int pos = helper.getAdapterPosition();
-        helper.setText(R.id.tvSeriesFlag, formatRouteLabel(item.name, pos));
-    }
-
-    private static String formatRouteLabel(String rawName, int position) {
-        if (rawName == null || rawName.trim().isEmpty()) {
-            return "线路 " + (Math.max(0, position) + 1);
-        }
-        String trimmed = rawName.trim();
-        // If flag contains CJK characters (e.g., "蓝光超清", "官方线路"), keep as-is;
-        // replace cryptic crawler codes like "bfzym3u8", "hhyun", "hhm3u8" with clean labels.
-        for (int i = 0; i < trimmed.length(); i++) {
-            char c = trimmed.charAt(i);
-            if (c >= '\u4e00' && c <= '\u9fff') {
-                return trimmed;
-            }
-        }
-        return "线路 " + (Math.max(0, position) + 1);
+        tvSeries.setText("线路 " + (Math.max(0, pos) + 1));
     }
 }

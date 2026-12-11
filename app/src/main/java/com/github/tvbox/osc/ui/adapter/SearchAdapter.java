@@ -31,8 +31,8 @@ public class SearchAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHolder>
     protected void convert(BaseViewHolder helper, Movie.Video item) {
         if (Hawk.get(HawkConfig.SEARCH_VIEW, 1) == 0) {
             String sourceBadge = item.matchedSourceCount > 1
-                    ? (item.matchedSourceCount + " 源")
-                    : safeSourceName(item.sourceKey);
+                    ? (item.matchedSourceCount + " 线路")
+                    : "";
             helper.setText(R.id.tvName, String.format("%s  %s %s %s",
                     sourceBadge,
                     item.name == null ? "" : item.name,
@@ -71,7 +71,7 @@ public class SearchAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHolder>
         TextView tvSite = helper.getView(R.id.tvSite);
         if (tvSite == null) return;
         if (item != null && item.matchedSourceCount > 1) {
-            tvSite.setText(item.matchedSourceCount + " 源");
+            tvSite.setText(item.matchedSourceCount + " 线路");
             tvSite.setVisibility(View.VISIBLE);
         } else {
             tvSite.setVisibility(View.GONE);

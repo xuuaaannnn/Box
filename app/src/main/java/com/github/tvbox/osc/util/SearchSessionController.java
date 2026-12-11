@@ -86,15 +86,23 @@ public final class SearchSessionController {
     private String excludeVodId;
 
     public SearchSessionController(String poolName, String okGoSearchTag) {
+        this(poolName, okGoSearchTag, true);
+    }
+
+    public SearchSessionController(String poolName, String okGoSearchTag, boolean pauseDuringPlayback) {
         this.okGoSearchTag = okGoSearchTag;
         this.gate = new BackgroundTaskGate(
                 () -> AppExecutors.newSearchPool(poolName),
                 ExecutorService::shutdownNow,
-                PlaybackResourceGuard::isExclusive);
-        this.exclusiveListener = exclusive -> {
-            if (exclusive) cancel();
-        };
-        PlaybackResourceGuard.addBackgroundListener(this.exclusiveListener);
+                pauseDuringPlayback ? PlaybackResourceGuard::isExclusive : () -> false);
+        if (pauseDuringPlayback) {
+            this.exclusiveListener = exclusive -> {
+                if (exclusive) cancel();
+            };
+            PlaybackResourceGuard.addBackgroundListener(this.exclusiveListener);
+        } else {
+            this.exclusiveListener = null;
+        }
     }
 
     public long currentToken() {

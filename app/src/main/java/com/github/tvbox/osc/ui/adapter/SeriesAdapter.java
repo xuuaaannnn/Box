@@ -11,11 +11,6 @@ import com.github.tvbox.osc.bean.VodInfo;
 
 import java.util.ArrayList;
 
-/**
- * @author pj567
- * @date :2020/12/22
- * @description:
- */
 public class SeriesAdapter extends BaseQuickAdapter<VodInfo.VodSeries, BaseViewHolder> {
     public SeriesAdapter() {
         super(R.layout.item_series, new ArrayList<>());
@@ -23,14 +18,12 @@ public class SeriesAdapter extends BaseQuickAdapter<VodInfo.VodSeries, BaseViewH
 
     @Override
     protected void convert(BaseViewHolder helper, VodInfo.VodSeries item) {
+        helper.itemView.setSelected(item.selected);
         TextView tvSeries = helper.getView(R.id.tvSeries);
-        if (item.selected) {
-            tvSeries.setTextColor(ContextCompat.getColor(mContext, R.color.cinema_badge_gold));
-            tvSeries.getPaint().setFakeBoldText(true);
-        } else {
-            tvSeries.setTextColor(ContextCompat.getColor(mContext, R.color.cinema_text_primary));
-            tvSeries.getPaint().setFakeBoldText(false);
-        }
+        tvSeries.setTextColor(ContextCompat.getColorStateList(
+                mContext,
+                item.selected ? R.color.cinema_episode_active_text : R.color.cinema_btn_text_selector));
+        tvSeries.getPaint().setFakeBoldText(item.selected);
         helper.setText(R.id.tvSeries, item.name);
     }
 }

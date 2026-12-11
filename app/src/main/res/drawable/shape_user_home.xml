@@ -2,26 +2,20 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <corners android:radius="@dimen/vs_15" />
-            <solid android:color="@color/cinema_pill_focus_glass" />
-            <stroke
-                android:width="@dimen/vs_2"
-                android:color="@color/cinema_focus_ring" />
+            <corners android:radius="@dimen/cinema_radius_pill" />
+            <solid android:color="@color/cinema_focus_white" />
         </shape>
     </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
-            <corners android:radius="@dimen/vs_15" />
-            <solid android:color="@color/cinema_pill_focus_glass" />
+            <corners android:radius="@dimen/cinema_radius_pill" />
+            <solid android:color="@color/cinema_focus_white" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="@dimen/vs_15" />
+            <corners android:radius="@dimen/cinema_radius_pill" />
             <solid android:color="@color/cinema_pill_rest" />
-            <stroke
-                android:width="@dimen/vs_1"
-                android:color="@color/cinema_pill_stroke" />
         </shape>
     </item>
 </selector>

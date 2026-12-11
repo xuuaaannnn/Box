@@ -5,6 +5,7 @@ import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
 
+import com.github.tvbox.osc.core.playback.RouteFilter;
 import com.google.gson.Gson;
 
 import java.io.Serializable;
@@ -96,6 +97,7 @@ public class VodInfo implements Serializable {
                 }
                 seriesMap.put(flag.name, list);
             }
+            RouteFilter.filterDirectRoutes(seriesFlags, seriesMap);
         }
     }
 
@@ -142,6 +144,9 @@ public class VodInfo implements Serializable {
 
         public String name;
         public boolean selected;
+        public transient String remoteSourceKey;
+        public transient String remoteVodId;
+        public transient String routeNote;
 
         public VodSeriesFlag() {
 
@@ -149,6 +154,11 @@ public class VodInfo implements Serializable {
 
         public VodSeriesFlag(String name) {
             this.name = name;
+        }
+
+        public boolean isRemoteRoute() {
+            return remoteSourceKey != null && !remoteSourceKey.isEmpty()
+                    && remoteVodId != null && !remoteVodId.isEmpty();
         }
     }
 
@@ -201,6 +211,9 @@ public class VodInfo implements Serializable {
                 if (flag == null) continue;
                 VodSeriesFlag copied = new VodSeriesFlag(flag.name);
                 copied.selected = flag.selected;
+                copied.remoteSourceKey = flag.remoteSourceKey;
+                copied.remoteVodId = flag.remoteVodId;
+                copied.routeNote = flag.routeNote;
                 out.seriesFlags.add(copied);
             }
         }

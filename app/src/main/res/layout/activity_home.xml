@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Apple TV / Infuse Single-Row Unified Top Navigation Shell -->
+<!-- Apple TV+ / Google TV Full-Bleed Ambient Backdrop Shell + Single-Row Floating Navigation -->
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
@@ -8,33 +8,56 @@
     android:clipChildren="false"
     android:clipToPadding="false">
 
+    <!-- Full-bleed dynamic ambient backdrop for currently focused movie/show -->
+    <ImageView
+        android:id="@+id/ivHomeBackdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.78"
+        android:scaleType="centerCrop"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintLeft_toLeftOf="parent"
+        app:layout_constraintRight_toRightOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <View
+        android:id="@+id/vHomeBackdropScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/cinema_home_hero_scrim"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintLeft_toLeftOf="parent"
+        app:layout_constraintRight_toRightOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
     <LinearLayout
         android:id="@+id/topLayout"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/vs_55"
-        android:layout_marginTop="@dimen/vs_20"
+        android:layout_height="@dimen/cinema_topbar_h"
+        android:layout_marginTop="14mm"
         android:clipChildren="false"
         android:clipToPadding="false"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingLeft="@dimen/vs_50"
-        android:paddingRight="@dimen/vs_50"
+        android:paddingLeft="@dimen/cinema_page_margin_x"
+        android:paddingRight="@dimen/cinema_page_margin_x"
         app:layout_constraintLeft_toLeftOf="parent"
         app:layout_constraintRight_toRightOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <ImageView
+        <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/tvFind"
-            android:layout_width="@dimen/vs_45"
-            android:layout_height="@dimen/vs_45"
-            android:layout_marginEnd="@dimen/vs_15"
-            android:layout_marginRight="@dimen/vs_15"
+            android:layout_width="@dimen/cinema_icon_btn"
+            android:layout_height="@dimen/cinema_icon_btn"
+            android:layout_marginEnd="14mm"
+            android:layout_marginRight="14mm"
             android:background="@drawable/button_dialog_vod"
             android:clickable="true"
             android:focusable="true"
             android:nextFocusRight="@id/mGridViewCategory"
-            android:padding="@dimen/vs_10"
-            android:src="@drawable/hm_search" />
+            android:padding="8mm"
+            android:src="@drawable/hm_search"
+            app:tint="@color/cinema_nav_text_selector" />
 
         <com.owen.tvrecyclerview.widget.TvRecyclerView
             android:id="@+id/mGridViewCategory"
@@ -50,11 +73,11 @@
         <LinearLayout
             android:id="@+id/tvLiveTop"
             android:layout_width="wrap_content"
-            android:layout_height="@dimen/vs_45"
-            android:layout_marginStart="@dimen/vs_12"
-            android:layout_marginLeft="@dimen/vs_12"
-            android:layout_marginEnd="@dimen/vs_10"
-            android:layout_marginRight="@dimen/vs_10"
+            android:layout_height="@dimen/cinema_nav_h"
+            android:layout_marginStart="12mm"
+            android:layout_marginLeft="12mm"
+            android:layout_marginEnd="10mm"
+            android:layout_marginRight="10mm"
             android:background="@drawable/shape_user_home"
             android:clickable="true"
             android:focusable="true"
@@ -62,38 +85,41 @@
             android:nextFocusLeft="@id/mGridViewCategory"
             android:nextFocusRight="@id/tvMenu"
             android:orientation="horizontal"
-            android:paddingLeft="@dimen/vs_14"
-            android:paddingRight="@dimen/vs_14">
+            android:paddingLeft="14mm"
+            android:paddingRight="14mm">
 
-            <ImageView
-                android:layout_width="@dimen/vs_20"
-                android:layout_height="@dimen/vs_20"
-                android:layout_marginEnd="@dimen/vs_6"
-                android:layout_marginRight="@dimen/vs_6"
-                android:alpha="0.92"
-                app:srcCompat="@drawable/hm_live" />
+            <androidx.appcompat.widget.AppCompatImageView
+                android:layout_width="16mm"
+                android:layout_height="16mm"
+                android:layout_marginEnd="6mm"
+                android:layout_marginRight="6mm"
+                android:duplicateParentState="true"
+                app:srcCompat="@drawable/hm_live"
+                app:tint="@color/cinema_btn_text_selector" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:duplicateParentState="true"
                 android:fontFamily="sans-serif-medium"
                 android:text="@string/hm_live"
-                android:textColor="@color/cinema_text_primary"
-                android:textSize="@dimen/ts_18" />
+                android:textColor="@color/cinema_btn_text_selector"
+                android:textSize="@dimen/cinema_text_pill" />
         </LinearLayout>
 
-        <ImageView
+        <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/tvMenu"
-            android:layout_width="@dimen/vs_45"
-            android:layout_height="@dimen/vs_45"
-            android:layout_marginEnd="@dimen/vs_15"
-            android:layout_marginRight="@dimen/vs_15"
+            android:layout_width="@dimen/cinema_icon_btn"
+            android:layout_height="@dimen/cinema_icon_btn"
+            android:layout_marginEnd="14mm"
+            android:layout_marginRight="14mm"
             android:background="@drawable/button_dialog_vod"
             android:clickable="true"
             android:focusable="true"
             android:nextFocusLeft="@id/tvLiveTop"
-            android:padding="@dimen/vs_10"
-            android:src="@drawable/hm_settings" />
+            android:padding="8mm"
+            android:src="@drawable/hm_settings"
+            app:tint="@color/cinema_nav_text_selector" />
 
         <TextView
             android:id="@+id/tvDate"
@@ -101,11 +127,11 @@
             android:layout_height="match_parent"
             android:focusable="false"
             android:focusableInTouchMode="false"
-            android:fontFamily="sans-serif-medium"
+            android:fontFamily="sans-serif-light"
             android:gravity="right|center_vertical"
             android:textAlignment="gravity"
             android:textColor="@color/cinema_text_secondary"
-            android:textSize="@dimen/ts_20"
+            android:textSize="@dimen/cinema_text_clock"
             tools:text="20:15" />
 
     </LinearLayout>
@@ -114,7 +140,7 @@
         android:id="@+id/contentLayout"
         android:layout_width="@dimen/vs_0"
         android:layout_height="@dimen/vs_0"
-        android:layout_marginTop="@dimen/vs_6"
+        android:layout_marginTop="2mm"
         android:clipChildren="false"
         android:clipToPadding="false"
         android:orientation="vertical"

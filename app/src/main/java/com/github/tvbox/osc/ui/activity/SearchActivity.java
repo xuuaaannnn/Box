@@ -881,7 +881,7 @@ public class SearchActivity extends BaseActivity {
             if (home != null && home.isSearchable()) {
                 searchRequestList.add(home);
             } else {
-                Toast.makeText(mContext, "当前源不支持搜索,自动切换到全局搜索", Toast.LENGTH_SHORT).show();
+                Toast.makeText(mContext, "正在自动扩展搜索范围", Toast.LENGTH_SHORT).show();
                 searchRequestList.addAll(ApiConfig.get().getSourceBeanList());
             }
         } else if (TextUtils.isEmpty(sKey) || ApiConfig.get().getSource(sKey) == null) {

@@ -23,6 +23,7 @@ import com.github.tvbox.osc.bean.MovieSort;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
 import com.github.tvbox.osc.ui.activity.FastSearchActivity;
+import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.activity.SearchActivity;
 import com.github.tvbox.osc.ui.adapter.GridAdapter;
 import com.github.tvbox.osc.ui.adapter.GridFilterKVAdapter;
@@ -232,6 +233,12 @@ public class GridFragment extends BaseLazyFragment {
                 long now = SystemClock.elapsedRealtime();
                 TvFocusAnimator.animateCardFocus(itemView, true, lastFocusAt);
                 lastFocusAt = now;
+                if (gridAdapter != null && position >= 0 && position < gridAdapter.getData().size()) {
+                    Movie.Video video = gridAdapter.getData().get(position);
+                    if (video != null && mActivity instanceof HomeActivity) {
+                        ((HomeActivity) mActivity).updateAmbientBackdrop(video.pic, false);
+                    }
+                }
             }
 
             @Override

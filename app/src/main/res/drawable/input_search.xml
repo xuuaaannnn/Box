@@ -2,20 +2,17 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <corners android:radius="@dimen/vs_14" />
-            <solid android:color="#28FFFFFF" />
+            <corners android:radius="@dimen/cinema_radius_card" />
+            <solid android:color="#22FFFFFF" />
             <stroke
-                android:width="@dimen/vs_2"
+                android:width="@dimen/cinema_focus_ring_w"
                 android:color="@color/cinema_focus_ring" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="@dimen/vs_14" />
-            <solid android:color="#14FFFFFF" />
-            <stroke
-                android:width="@dimen/vs_1"
-                android:color="@color/cinema_pill_stroke_strong" />
+            <corners android:radius="@dimen/cinema_radius_card" />
+            <solid android:color="#12FFFFFF" />
         </shape>
     </item>
 </selector>

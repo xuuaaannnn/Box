@@ -151,7 +151,7 @@ public class ModelSettingFragment extends BaseLazyFragment {
                 if (sb.isSearchable()) searchable.add(sb);
             }
             if (searchable.isEmpty()) {
-                Toast.makeText(mContext, "暂无可配置的搜索站点", Toast.LENGTH_SHORT).show();
+                Toast.makeText(mContext, "暂无可配置的线路", Toast.LENGTH_SHORT).show();
                 return;
             }
             HashMap<String, String> checked = SearchHelper.getSourcesForSearch();

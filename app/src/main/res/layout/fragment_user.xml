@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Apple TV / Infuse Direct-to-Content Home: Up Next (Continue Watching) + Trending -->
+<!-- Apple TV+ / Google TV Full-Bleed Ambient Hero Stage + Up Next + Trending Shelves -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -7,17 +7,76 @@
     android:clipChildren="false"
     android:clipToPadding="false"
     android:orientation="vertical"
-    android:paddingLeft="@dimen/vs_50"
-    android:paddingTop="@dimen/vs_8"
-    android:paddingRight="@dimen/vs_50"
-    android:paddingBottom="@dimen/vs_15">
+    android:paddingLeft="@dimen/cinema_page_margin_x"
+    android:paddingTop="6mm"
+    android:paddingRight="@dimen/cinema_page_margin_x"
+    android:paddingBottom="10mm">
 
-    <!-- Section 1: Continue Watching (auto-shown when watch history exists) -->
+    <!-- Dynamic Hero Spotlight (left column leaves upper-right wide open for full-bleed movie backdrop) -->
+    <LinearLayout
+        android:id="@+id/llHeroSpotlight"
+        android:layout_width="640mm"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8mm"
+        android:orientation="vertical"
+        android:paddingTop="8mm"
+        android:paddingBottom="6mm">
+
+        <TextView
+            android:id="@+id/tvHeroBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6mm"
+            android:background="@drawable/cinema_hero_badge_bg"
+            android:fontFamily="sans-serif-medium"
+            android:paddingLeft="10mm"
+            android:paddingTop="3mm"
+            android:paddingRight="10mm"
+            android:paddingBottom="3mm"
+            android:text="当下热播"
+            android:textColor="@color/cinema_badge_gold"
+            android:textSize="@dimen/cinema_text_badge" />
+
+        <TextView
+            android:id="@+id/tvHeroTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4mm"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:shadowColor="@color/color_000000_80"
+            android:shadowDx="0"
+            android:shadowDy="2"
+            android:shadowRadius="6"
+            android:singleLine="true"
+            android:text=""
+            android:textColor="@color/cinema_text_primary"
+            android:textSize="32mm" />
+
+        <TextView
+            android:id="@+id/tvHeroSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif"
+            android:maxLines="1"
+            android:shadowColor="@color/color_000000_80"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="3"
+            android:singleLine="true"
+            android:text=""
+            android:textColor="#C2CCE0"
+            android:textSize="@dimen/cinema_text_body" />
+    </LinearLayout>
+
+    <!-- Section 1: Continue Watching (compact 16:9 Up Next rail, auto-shown when history exists) -->
     <LinearLayout
         android:id="@+id/llContinueSection"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/vs_12"
+        android:layout_marginBottom="6mm"
         android:clipChildren="false"
         android:clipToPadding="false"
         android:orientation="vertical"
@@ -26,7 +85,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="@dimen/vs_6"
+            android:layout_marginBottom="2mm"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -34,32 +93,32 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.03"
                 android:text="继续观看"
-                android:textColor="@color/cinema_text_primary"
-                android:textSize="@dimen/ts_20"
-                android:textStyle="bold" />
+                android:textColor="@color/cinema_text_section"
+                android:textSize="@dimen/cinema_text_section" />
 
             <TextView
                 android:id="@+id/tvContinueHint"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="@dimen/vs_12"
-                android:layout_marginLeft="@dimen/vs_12"
+                android:layout_marginStart="10mm"
+                android:layout_marginLeft="10mm"
                 android:text="长按移除记录"
                 android:textColor="@color/cinema_text_tertiary"
-                android:textSize="@dimen/ts_14" />
+                android:textSize="@dimen/cinema_text_badge" />
         </LinearLayout>
 
         <com.owen.tvrecyclerview.widget.TvRecyclerView
             android:id="@+id/rvContinueWatching"
             android:layout_width="match_parent"
-            android:layout_height="@dimen/vs_190"
+            android:layout_height="142mm"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:orientation="horizontal"
-            android:paddingTop="@dimen/vs_6"
-            android:paddingBottom="@dimen/vs_8"
-            app:tv_horizontalSpacingWithMargins="@dimen/vs_20"
+            android:paddingTop="4mm"
+            android:paddingBottom="4mm"
+            app:tv_horizontalSpacingWithMargins="16mm"
             app:tv_layoutManager="V7LinearLayoutManager"
             app:tv_selectedItemIsCentered="true" />
     </LinearLayout>
@@ -69,12 +128,12 @@
         android:id="@+id/tvHotSectionTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/vs_8"
+        android:layout_marginBottom="4mm"
         android:fontFamily="sans-serif-medium"
+        android:letterSpacing="0.03"
         android:text="当下热播"
-        android:textColor="@color/cinema_text_primary"
-        android:textSize="@dimen/ts_20"
-        android:textStyle="bold" />
+        android:textColor="@color/cinema_text_section"
+        android:textSize="@dimen/cinema_text_section" />
 
     <!-- Multi-row poster wall when no history exists -->
     <com.owen.tvrecyclerview.widget.TvRecyclerView
@@ -84,16 +143,16 @@
         android:clipChildren="false"
         android:clipToPadding="false"
         android:descendantFocusability="afterDescendants"
-        android:paddingTop="@dimen/vs_8"
-        android:paddingBottom="@dimen/vs_25"
+        android:paddingTop="4mm"
+        android:paddingBottom="18mm"
         android:tag="tvHotListForGrid"
         android:visibility="gone"
-        app:tv_horizontalSpacingWithMargins="@dimen/vs_25"
+        app:tv_horizontalSpacingWithMargins="18mm"
         app:tv_layoutManager="V7GridLayoutManager"
         app:tv_selectedItemIsCentered="true"
-        app:tv_verticalSpacingWithMargins="@dimen/vs_25" />
+        app:tv_verticalSpacingWithMargins="18mm" />
 
-    <!-- Horizontal poster shelf when Continue Watching sits above -->
+    <!-- Horizontal poster shelf floating cleanly over lower velvet vignette -->
     <com.owen.tvrecyclerview.widget.TvRecyclerView
         android:id="@+id/tvHotListForLine"
         android:layout_width="match_parent"
@@ -101,10 +160,10 @@
         android:clipChildren="false"
         android:clipToPadding="false"
         android:orientation="horizontal"
-        android:paddingTop="@dimen/vs_10"
-        android:paddingBottom="@dimen/vs_15"
+        android:paddingTop="4mm"
+        android:paddingBottom="10mm"
         android:tag="tvHotListForLine"
-        app:tv_horizontalSpacingWithMargins="@dimen/vs_25"
+        app:tv_horizontalSpacingWithMargins="18mm"
         app:tv_layoutManager="V7LinearLayoutManager"
         app:tv_selectedItemIsCentered="true" />
 
