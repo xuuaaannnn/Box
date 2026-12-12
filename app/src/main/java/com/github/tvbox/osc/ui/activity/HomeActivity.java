@@ -29,6 +29,7 @@ import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.base.BaseLazyFragment;
 import com.github.tvbox.osc.bean.MovieSort;
 import com.github.tvbox.osc.core.catalog.DoubanCatalog;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.adapter.HomePageAdapter;
@@ -501,6 +502,19 @@ public class HomeActivity extends BaseActivity {
                 newIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 HomeActivity.this.startActivity(newIntent);
             }
+        } else if (event.type == RefreshEvent.TYPE_API_URL_CHANGE) {
+            if (event.obj instanceof String) {
+                String pushedApi = ((String) event.obj).trim();
+                if (!pushedApi.isEmpty()) {
+                    AppGraph.get().settings().updateSource(
+                            s -> s.toBuilder().apiUrl(pushedApi).recordApiHistory(pushedApi).build());
+                }
+            }
+            com.github.tvbox.osc.viewmodel.SourceViewModel.clearSearchCache();
+            dataInitOk = false;
+            jarInitOk = false;
+            useCacheConfig = false;
+            initData();
         }
     }
 

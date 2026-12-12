@@ -25,6 +25,7 @@ import com.github.tvbox.osc.core.config.PlaybackConfig;
 import com.github.tvbox.osc.core.config.PreferenceConfig;
 import com.github.tvbox.osc.core.config.SettingsStore;
 import com.github.tvbox.osc.di.AppGraph;
+import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
 import com.github.tvbox.osc.ui.dialog.AboutDialog;
@@ -209,6 +210,7 @@ public class SettingActivity extends BaseActivity {
         dialog.setOnListener(api -> {
             settings.updateSource(s -> s.toBuilder().apiUrl(api).recordApiHistory(api).build());
             adapter.notifyDataSetChanged();
+            reloadApiConfigNow();
         });
         dialog.setOnDismissListener(d -> {
             hideSystemUI(true);
@@ -216,6 +218,48 @@ public class SettingActivity extends BaseActivity {
             adapter.notifyDataSetChanged();
         });
         dialog.show();
+    }
+
+    private void reloadApiConfigNow() {
+        Toast.makeText(this, "正在加载接口配置...", Toast.LENGTH_SHORT).show();
+        com.github.tvbox.osc.viewmodel.SourceViewModel.clearSearchCache();
+        ApiConfig.get().loadConfig(false, new ApiConfig.LoadConfigCallback() {
+            @Override
+            public void retry() {
+            }
+
+            @Override
+            public void success() {
+                String spider = ApiConfig.get().getSpider();
+                if (spider != null && !spider.isEmpty()) {
+                    ApiConfig.get().loadJar(false, spider, new ApiConfig.LoadConfigCallback() {
+                        @Override public void retry() {}
+                        @Override public void success() { notifyConfigReloaded(true, null); }
+                        @Override public void error(String msg) { notifyConfigReloaded(true, msg); }
+                    });
+                } else {
+                    notifyConfigReloaded(true, null);
+                }
+            }
+
+            @Override
+            public void error(String msg) {
+                notifyConfigReloaded(false, msg);
+            }
+        }, this);
+    }
+
+    private void notifyConfigReloaded(boolean ok, String msg) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            adapter.notifyDataSetChanged();
+            if (ok) {
+                Toast.makeText(this, getString(R.string.hm_ok), Toast.LENGTH_SHORT).show();
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_API_URL_CHANGE, null));
+            } else {
+                Toast.makeText(this, TextUtils.isEmpty(msg) ? getString(R.string.hm_notok) : msg, Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private void openRouteManager() {
