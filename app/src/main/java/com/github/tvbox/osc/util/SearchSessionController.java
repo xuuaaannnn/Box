@@ -327,7 +327,7 @@ public final class SearchSessionController {
         gate.cancel();
         if (!TextUtils.isEmpty(okGoSearchTag)) {
             OkGo.getInstance().cancelTag(okGoSearchTag);
-            OkGo.cancelTag(OkGoHelper.getSearchClient(), okGoSearchTag);
+            com.github.tvbox.osc.network.HttpClientFactory.cancelTag(OkGoHelper.getSearchClient(), okGoSearchTag);
         }
         OkGo.getInstance().cancelTag("fenci");
     }

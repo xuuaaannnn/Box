@@ -362,9 +362,7 @@ public class SettingActivity extends BaseActivity {
             @Override
             public void click(String value, int pos) {
                 settings.updateNetwork(n -> n.toBuilder().dohIndex(pos).build());
-                String url = OkGoHelper.getDohUrl(pos);
-                OkGoHelper.dnsOverHttps.setUrl(url.isEmpty() ? null : HttpUrl.get(url));
-                OkGoHelper.clearDnsCache();
+                AppGraph.get().http().updateDohProvider(pos);
                 adapter.notifyDataSetChanged();
                 dialog.dismiss();
             }

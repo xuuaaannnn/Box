@@ -5,6 +5,9 @@ import android.content.Context;
 
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.core.config.SettingsStore;
+import com.github.tvbox.osc.network.HttpClientFactory;
+import com.github.tvbox.osc.source.CatalogRepository;
+import com.github.tvbox.osc.source.SuggestService;
 import com.github.tvbox.osc.storage.BoxDatabaseManager;
 import com.github.tvbox.osc.storage.FavoriteRepository;
 import com.github.tvbox.osc.storage.SearchHistoryRepository;
@@ -28,6 +31,9 @@ public final class AppGraph {
     private final WatchHistoryRepository watchHistory;
     private final FavoriteRepository favorites;
     private final SearchHistoryRepository searchHistory;
+    private final HttpClientFactory http;
+    private final CatalogRepository catalog;
+    private final SuggestService suggest;
 
     private AppGraph(Application app) {
         this.app = app;
@@ -37,6 +43,9 @@ public final class AppGraph {
         this.watchHistory = new WatchHistoryRepository(databaseManager, settings);
         this.favorites = new FavoriteRepository(databaseManager);
         this.searchHistory = new SearchHistoryRepository(databaseManager);
+        this.http = new HttpClientFactory(app, settings);
+        this.catalog = new CatalogRepository(http, gson);
+        this.suggest = new SuggestService(http);
         String resApi = "";
         try {
             resApi = app.getString(R.string.app_source);
@@ -113,5 +122,17 @@ public final class AppGraph {
 
     public SearchHistoryRepository searchHistory() {
         return searchHistory;
+    }
+
+    public HttpClientFactory http() {
+        return http;
+    }
+
+    public CatalogRepository catalog() {
+        return catalog;
+    }
+
+    public SuggestService suggest() {
+        return suggest;
     }
 }

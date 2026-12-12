@@ -121,8 +121,15 @@ public class SystemArchitectureContractTest {
         assertTrue(controller.contains("SourceHealthManager::score"));
         assertTrue(controller.contains("rankedGroups()"));
         assertTrue(controller.contains("SourceHealthManager.score("));
-        assertTrue(search.contains("SearchSuggestCache"));
-        assertTrue(search.contains("fetchFallbackSuggest("));
+        String suggest = read("src/main/java/com/github/tvbox/osc/source/SuggestService.java");
+        String catalog = read("src/main/java/com/github/tvbox/osc/source/CatalogRepository.java");
+        assertTrue(search.contains("AppGraph.get().suggest()"));
+        assertTrue(suggest.contains("SearchSuggestCache"));
+        assertTrue(suggest.contains("fetchFallbackSuggest("));
+        assertTrue(catalog.contains("Map<Integer, VodSourceDriver>"));
+        assertFalse("Redundant urlhttp package must stay removed",
+                new File("app/src/main/java/com/github/tvbox/osc/util/urlhttp").exists()
+                        || new File("src/main/java/com/github/tvbox/osc/util/urlhttp").exists());
         assertFalse("Static search-titles.tsv must stay removed",
                 new File("app/src/main/assets/search-titles.tsv").exists()
                         || new File("src/main/assets/search-titles.tsv").exists());

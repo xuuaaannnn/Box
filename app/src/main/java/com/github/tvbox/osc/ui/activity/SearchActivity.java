@@ -5,10 +5,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Rect;
-import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -36,7 +33,6 @@ import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.bean.AbsXml;
 import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.SourceBean;
-import com.github.tvbox.osc.core.search.SearchSuggestCache;
 import com.github.tvbox.osc.event.InputMsgEvent;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
@@ -50,18 +46,10 @@ import com.github.tvbox.osc.ui.tv.widget.SearchKeyboard;
 import com.github.tvbox.osc.core.config.PreferenceConfig;
 import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
-import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SearchSessionController;
 import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import com.lzy.okgo.OkGo;
-import com.lzy.okgo.callback.AbsCallback;
-import com.lzy.okgo.model.Response;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7GridLayoutManager;
 import com.owen.tvrecyclerview.widget.V7LinearLayoutManager;
@@ -164,10 +152,7 @@ public class SearchActivity extends BaseActivity {
         return rootView.getBottom() == r.bottom;
     }
 
-    private static final SearchSuggestCache SUGGEST_CACHE = new SearchSuggestCache();
     private final SearchSessionController searchController = new SearchSessionController("source", "search");
-    private final Handler recHandler = new Handler(Looper.getMainLooper());
-    private Runnable pendingRecRunnable;
     private boolean suppressRecOnce = false;
     private List<String> recentHistoryWords = new ArrayList<>();
 
@@ -392,93 +377,15 @@ public class SearchActivity extends BaseActivity {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
     }
 
-    /**
-     * 零维护双在线主备联想 + 会话内存 LRU 缓存：
-     * 1) 命中会话缓存直接 0ms 返回（退格回改免重复请求）；
-     * 2) 主接口（腾讯 TV 联想）失败或为空时自动切备接口（爱奇艺联想）；
-     * 3) 叠加本地搜索历史提示，无需任何静态片名表。
-     */
     private void loadRec(final String key) {
-        cancelRecSuggest();
-        if (TextUtils.isEmpty(key)) return;
-        final List<String> historyHints = SearchSuggestCache.matchHistory(key, recentHistoryWords, 10);
-        List<String> cached = SUGGEST_CACHE.get(key);
-        if (cached != null && !cached.isEmpty()) {
-            applyRecSuggestions(SearchSuggestCache.mergeSuggestions(cached, historyHints, 50));
+        if (TextUtils.isEmpty(key)) {
+            cancelRecSuggest();
             return;
         }
-        if (!historyHints.isEmpty()) {
-            applyRecSuggestions(historyHints);
-        }
-        pendingRecRunnable = () -> {
-            pendingRecRunnable = null;
-            if (!key.equals(keyword) || isFinishing() || isDestroyed()) return;
-            fetchPrimarySuggest(key, historyHints);
-        };
-        recHandler.postDelayed(pendingRecRunnable, 100L);
-    }
-
-    private void fetchPrimarySuggest(final String key, final List<String> historyHints) {
-        OkGo.<String>get("https://tv.aiseet.atianqi.com/i-tvbin/qtv_video/search/get_search_smart_box")
-                .client(OkGoHelper.getSearchClient())
-                .retryCount(0)
-                .tag("rec_suggest")
-                .params("format", "json")
-                .params("page_num", 0)
-                .params("page_size", 50)
-                .params("key", key)
-                .execute(new AbsCallback<String>() {
-                    @Override
-                    public void onSuccess(Response<String> response) {
-                        if (!key.equals(keyword) || isFinishing() || isDestroyed()) return;
-                        List<String> online = parseTencentSmartBox(response.body());
-                        if (!online.isEmpty()) {
-                            SUGGEST_CACHE.put(key, online);
-                            applyRecSuggestions(SearchSuggestCache.mergeSuggestions(online, historyHints, 50));
-                        } else {
-                            fetchFallbackSuggest(key, historyHints);
-                        }
-                    }
-
-                    @Override
-                    public void onError(Response<String> response) {
-                        super.onError(response);
-                        okhttp3.Call rawCall = response == null ? null : response.getRawCall();
-                        if (rawCall != null && rawCall.isCanceled()) return;
-                        if (!key.equals(keyword) || isFinishing() || isDestroyed()) return;
-                        fetchFallbackSuggest(key, historyHints);
-                    }
-
-                    @Override
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                        return response.body() == null ? "" : response.body().string();
-                    }
-                });
-    }
-
-    private void fetchFallbackSuggest(final String key, final List<String> historyHints) {
-        OkGo.<String>get("https://suggest.video.iqiyi.com/")
-                .client(OkGoHelper.getSearchClient())
-                .retryCount(0)
-                .tag("rec_suggest")
-                .params("if", "mobile")
-                .params("key", key)
-                .execute(new AbsCallback<String>() {
-                    @Override
-                    public void onSuccess(Response<String> response) {
-                        if (!key.equals(keyword) || isFinishing() || isDestroyed()) return;
-                        List<String> online = parseIqiyiSuggest(response.body());
-                        if (!online.isEmpty()) {
-                            SUGGEST_CACHE.put(key, online);
-                            applyRecSuggestions(SearchSuggestCache.mergeSuggestions(online, historyHints, 50));
-                        }
-                    }
-
-                    @Override
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                        return response.body() == null ? "" : response.body().string();
-                    }
-                });
+        AppGraph.get().suggest().suggest(key, recentHistoryWords, (query, suggestions) -> {
+            if (!query.equals(keyword) || isFinishing() || isDestroyed()) return;
+            applyRecSuggestions(suggestions);
+        });
     }
 
     private void applyRecSuggestions(List<String> suggestions) {
@@ -488,100 +395,8 @@ public class SearchActivity extends BaseActivity {
         mGridViewWord.smoothScrollToPosition(0);
     }
 
-    private static List<String> parseTencentSmartBox(String result) {
-        ArrayList<String> online = new ArrayList<>();
-        if (TextUtils.isEmpty(result)) return online;
-        try {
-            JsonElement json = JsonParser.parseString(result);
-            JsonArray groupDataArr = json.getAsJsonObject()
-                    .get("data").getAsJsonObject()
-                    .get("search_data").getAsJsonObject()
-                    .get("vecGroupData").getAsJsonArray()
-                    .get(0).getAsJsonObject()
-                    .get("group_data").getAsJsonArray();
-            for (JsonElement groupDataElement : groupDataArr) {
-                String suggestion = extractSmartBoxKeyword(groupDataElement.getAsJsonObject());
-                if (!TextUtils.isEmpty(suggestion)) {
-                    online.add(suggestion);
-                }
-            }
-        } catch (Throwable ignored) {
-            // Malformed payload triggers fallback suggest provider.
-        }
-        return SearchSuggestCache.normalizeSuggestions(online, 50);
-    }
-
-    private static List<String> parseIqiyiSuggest(String result) {
-        ArrayList<String> online = new ArrayList<>();
-        if (TextUtils.isEmpty(result)) return online;
-        try {
-            JsonObject root = JsonParser.parseString(result).getAsJsonObject();
-            if (!root.has("data") || !root.get("data").isJsonArray()) return online;
-            JsonArray dataArr = root.getAsJsonArray("data");
-            for (JsonElement el : dataArr) {
-                if (!el.isJsonObject()) continue;
-                JsonObject obj = el.getAsJsonObject();
-                String name = "";
-                if (obj.has("name") && !obj.get("name").isJsonNull()) {
-                    name = obj.get("name").getAsString().trim();
-                } else if (obj.has("normalize_query") && !obj.get("normalize_query").isJsonNull()) {
-                    name = obj.get("normalize_query").getAsString().trim();
-                }
-                if (!name.isEmpty()) online.add(name);
-            }
-        } catch (Throwable ignored) {
-            // Malformed fallback payload leaves existing history hints intact.
-        }
-        return SearchSuggestCache.normalizeSuggestions(online, 50);
-    }
-
-    private static String extractSmartBoxKeyword(JsonObject groupData) {
-        if (groupData == null) return "";
-        try {
-            JsonObject dt = groupData.getAsJsonObject("dtReportInfo");
-            if (dt != null && dt.has("reportData")) {
-                JsonObject report = dt.getAsJsonObject("reportData");
-                if (report != null && report.has("keyword_txt") && !report.get("keyword_txt").isJsonNull()) {
-                    String txt = report.get("keyword_txt").getAsString().trim();
-                    if (!txt.isEmpty()) return txt;
-                }
-            }
-        } catch (Throwable ignored) {
-            // Fall through to actionArgs / cell_info fallback.
-        }
-        try {
-            JsonObject action = groupData.getAsJsonObject("action");
-            if (action != null && action.has("actionArgs")) {
-                JsonObject args = action.getAsJsonObject("actionArgs");
-                if (args != null && args.has("search_keyword")) {
-                    JsonObject kw = args.getAsJsonObject("search_keyword");
-                    if (kw != null && kw.has("strVal") && !kw.get("strVal").isJsonNull()) {
-                        String txt = kw.get("strVal").getAsString().trim();
-                        if (!txt.isEmpty()) return txt;
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-            // Fall through to cell_info title fallback.
-        }
-        try {
-            JsonObject cell = groupData.getAsJsonObject("cell_info");
-            if (cell != null && cell.has("title") && !cell.get("title").isJsonNull()) {
-                return cell.get("title").getAsString().trim();
-            }
-        } catch (Throwable ignored) {
-            // Ignore malformed item.
-        }
-        return "";
-    }
-
     private void cancelRecSuggest() {
-        if (pendingRecRunnable != null) {
-            recHandler.removeCallbacks(pendingRecRunnable);
-            pendingRecRunnable = null;
-        }
-        OkGo.getInstance().cancelTag("rec_suggest");
-        OkGo.cancelTag(OkGoHelper.getSearchClient(), "rec_suggest");
+        AppGraph.get().suggest().cancelPendingSuggest();
     }
 
     private void initData() {
@@ -600,45 +415,16 @@ public class SearchActivity extends BaseActivity {
             showLoading();
             search(title);
         }
-        // 加载热词
-        if (hots.size() != 0) {
+        if (!hots.isEmpty()) {
             wordAdapter.setNewData(hots);
             return;
         }
-        OkGo.<String>get("https://node.video.qq.com/x/api/hot_search")
-                .params("channdlId", "0")
-                .params("_", System.currentTimeMillis())
-                .execute(new AbsCallback<String>() {
-                    @Override
-                    public void onSuccess(Response<String> response) {
-                        try {
-                            JsonObject mapResult = JsonParser.parseString(response.body())
-                                    .getAsJsonObject()
-                                    .get("data").getAsJsonObject()
-                                    .get("mapResult").getAsJsonObject();
-                            List<String> emoji;
-                            if(Build.VERSION.SDK_INT <= Build.VERSION_CODES.N)
-                                emoji = Arrays.asList(" ❶ "," ❷ "," ❸ "," ❹ "," ❺ "," ❻ "," ❼ "," ❽ "," ❾ "," ❿ "," ⑪ "," ⑫ "," ⑬ "," ⑭ "," ⑮ "," ⑯ "," ⑰ "," ⑱ "," ⑲ "," ⑳ ");
-                             else
-                                emoji = Arrays.asList("\uD83E\uDD47","\uD83E\uDD48","\uD83E\uDD49"," ❹ "," ❺ "," ❻ "," ❼ "," ❽ "," ❾ "," ❿ "," ⑪ "," ⑫ "," ⑬ "," ⑭ "," ⑮ "," ⑯ "," ⑰ "," ⑱ "," ⑲ "," ⑳ ");
-                            JsonArray itemList = mapResult.get("0").getAsJsonObject()
-                                    .get("listInfo").getAsJsonArray();
-                            for (int i = 0; i < 10; i++) {
-                                JsonObject obj = itemList.get(i).getAsJsonObject();
-                                String hotKey = obj.get("title").getAsString().trim().replaceAll("<|>|《|》|-", "").split(" ")[0];
-                                hots.add(emoji.get(i) + "\uFEFF" + hotKey);
-                            }
-                            wordAdapter.setNewData(hots);
-                        } catch (Throwable th) {
-                            th.printStackTrace();
-                        }
-                    }
-
-                    @Override
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                        return response.body().string();
-                    }
-                });
+        AppGraph.get().suggest().fetchHotSearch(loaded -> {
+            if (isFinishing() || isDestroyed()) return;
+            hots.clear();
+            hots.addAll(loaded);
+            wordAdapter.setNewData(hots);
+        });
     }
 
     private void refreshQRCode() {

@@ -12,11 +12,11 @@ import static org.junit.Assert.assertTrue;
 public class RemoteServerProxyContractTest {
     @Test public void adapterOwnsCallsResponsesStreamsAndPreservesTimeoutBudget() throws Exception {
         String server = read("src/main/java/com/github/tvbox/osc/server/RemoteServer.java");
-        String http = read("src/main/java/com/github/tvbox/osc/util/OkGoHelper.java");
+        String http = read("src/main/java/com/github/tvbox/osc/network/HttpClientFactory.java");
         String engine = read("src/main/java/com/github/tvbox/osc/server/M3u8ProxyEngine.java");
         assertTrue(server.contains("M3U8_PROXY_MAX_ATTEMPTS = 2"));
         assertTrue(server.contains("M3U8_PROXY_STREAM_BUDGET_MS = 15000"));
-        assertTrue(http.contains("M3U8_PROXY_CALL_TIMEOUT_MS = 12000"));
+        assertTrue(http.contains("M3U8_PROXY_CALL_TIMEOUT_MS = 12_000L"));
         assertTrue(http.contains(".callTimeout(M3U8_PROXY_CALL_TIMEOUT_MS"));
         assertTrue(server.contains("PathConfinement.resolveSafe"));
         assertTrue(server.contains("new SimpleStatus(429"));

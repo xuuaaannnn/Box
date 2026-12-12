@@ -1270,7 +1270,7 @@ public class DetailActivity extends BaseActivity {
             routeDiscoveryDelayRunnable = null;
         }
         quickSearchController.destroy();
-        OkGo.getInstance().cancelTag("route_probe");
+        com.github.tvbox.osc.network.HttpClientFactory.cancelTag(AppGraph.get().http().searchClient(), "route_probe");
         if (historyRepository != null) {
             historyRepository.close();
             historyRepository = null;
