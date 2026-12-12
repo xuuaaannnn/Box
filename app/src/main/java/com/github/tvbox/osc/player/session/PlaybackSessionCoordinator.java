@@ -16,7 +16,7 @@ import com.github.tvbox.osc.player.thirdparty.Kodi;
 import com.github.tvbox.osc.player.thirdparty.MXPlayer;
 import com.github.tvbox.osc.player.thirdparty.ReexPlayer;
 import com.github.tvbox.osc.server.RemoteServer;
-import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.util.M3U8;
 import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.PlaybackAssistant;
@@ -27,7 +27,6 @@ import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.AbsCallback;
 import com.lzy.okgo.model.HttpHeaders;
 import com.lzy.okgo.model.Response;
-import com.orhanobut.hawk.Hawk;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -312,7 +311,7 @@ public final class PlaybackSessionCoordinator {
                                   final String url, final HashMap<String, String> upstreamHeaders) {
         if (generation == null || !host.isSessionActive(expectedSessionId)) return;
         boolean m3u8Like = url.contains("://127.0.0.1/") || M3U8.isM3u8Like(url);
-        if (!m3u8Like || !Hawk.get(HawkConfig.VIDEO_PURIFY, true)) {
+        if (!m3u8Like || !AppGraph.get().settings().playback().adPurifyEnabled) {
             host.onPlayReadyUrl(expectedSessionId, url, upstreamHeaders);
             return;
         }

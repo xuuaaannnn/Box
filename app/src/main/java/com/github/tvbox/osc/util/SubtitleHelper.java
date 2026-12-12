@@ -1,18 +1,16 @@
 package com.github.tvbox.osc.util;
 
 import android.app.Activity;
-import android.app.Application;
 import android.content.Context;
 
 import com.github.tvbox.osc.R;
-import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.core.config.SubtitleConfig;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.subtitle.widget.SimpleSubtitleView;
-import com.orhanobut.hawk.Hawk;
 
 public class SubtitleHelper {
     private static int[][] subtitleTextColor = null;
 
-    //初始化字幕颜色
     public static void initSubtitleColor(Context context) {
         int[] subtitleColor = context.getApplicationContext().getResources().getIntArray(R.array.subtitle_text_color);
         int[] shadowColor = context.getApplicationContext().getResources().getIntArray(R.array.subtitle_text_shadow_color);
@@ -37,22 +35,20 @@ public class SubtitleHelper {
     }
 
     public static int getTextSize(Activity activity) {
-        int autoSize = getSubtitleTextAutoSize(activity);
-        int subtitleConfigSize = Hawk.get(HawkConfig.SUBTITLE_TEXT_SIZE, autoSize);
-        return subtitleConfigSize;
+        int configured = AppGraph.get().settings().subtitle().textSize;
+        return configured > 0 ? configured : getSubtitleTextAutoSize(activity);
     }
 
     public static void setTextSize(int size) {
-        Hawk.put(HawkConfig.SUBTITLE_TEXT_SIZE, size);
+        AppGraph.get().settings().updateSubtitle(s -> s.toBuilder().textSize(size).build());
     }
 
     public static int getTimeDelay() {
-        int subtitleConfigTimeDelay = Hawk.get(HawkConfig.SUBTITLE_TIME_DELAY, 0);
-        return subtitleConfigTimeDelay;
+        return AppGraph.get().settings().subtitle().delayMs;
     }
 
     public static void setTimeDelay(int delay) {
-        Hawk.put(HawkConfig.SUBTITLE_TIME_DELAY, delay);
+        AppGraph.get().settings().updateSubtitle(s -> s.toBuilder().delayMs(delay).build());
     }
 
     public static void upTextStyle(SimpleSubtitleView mSubtitleView) {
@@ -60,24 +56,27 @@ public class SubtitleHelper {
     }
 
     public static void upTextStyle(SimpleSubtitleView mSubtitleView, int style) {
-        Integer colorIndex = style;
+        int colorIndex;
         if (style == -1) {
-            colorIndex = Hawk.get(HawkConfig.SUBTITLE_TEXT_STYLE, 0);
+            colorIndex = AppGraph.get().settings().subtitle().textStyle;
         } else {
-            Hawk.put(HawkConfig.SUBTITLE_TEXT_STYLE, style);
+            colorIndex = style;
+            AppGraph.get().settings().updateSubtitle(s -> s.toBuilder().textStyle(style).build());
         }
-        int[][] subtitleTextColor = getSubtitleTextColor();
-        mSubtitleView.setTextColor(subtitleTextColor[0][colorIndex]);
-        mSubtitleView.setShadowLayer(10, 0, 0, subtitleTextColor[1][colorIndex]);
-        // mSubtitleView.setBackGroundTextColor(subtitleTextColor[1][colorIndex]);
+        int[][] palette = getSubtitleTextColor();
+        if (palette == null || palette[0].length == 0) return;
+        int safeIdx = Math.max(0, Math.min(colorIndex, Math.min(palette[0].length, palette[1].length) - 1));
+        mSubtitleView.setTextColor(palette[0][safeIdx]);
+        mSubtitleView.setShadowLayer(10, 0, 0, palette[1][safeIdx]);
     }
 
     public static int getTextStyle() {
-        return Hawk.get(HawkConfig.SUBTITLE_TEXT_STYLE, 0);
+        SubtitleConfig cfg = AppGraph.get().settings().subtitle();
+        return cfg.textStyle;
     }
 
     public static int getTextStyleSize() {
-        int[][] subtitleTextColor = getSubtitleTextColor();
-        return Math.min(subtitleTextColor[0].length, subtitleTextColor[1].length);
+        int[][] palette = getSubtitleTextColor();
+        return palette == null ? 0 : Math.min(palette[0].length, palette[1].length);
     }
 }

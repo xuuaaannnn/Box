@@ -18,14 +18,14 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.base.BaseActivity;
+import com.github.tvbox.osc.core.config.PlaybackConfig;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.event.PlaybackFirstFrameEvent;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.player.controller.VodController;
 import com.github.tvbox.osc.player.session.VodPlaybackEngine;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
-import com.orhanobut.hawk.Hawk;
 
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
@@ -119,7 +119,7 @@ public class PlayActivity extends BaseActivity {
         MyVideoView videoView = engine == null ? null : engine.videoView();
         VodController controller = engine == null ? null : engine.controller();
         if (supportsPiPMode() && !extPlay && videoView != null
-                && Hawk.get(HawkConfig.BACKGROUND_PLAY_TYPE, 0) == 2) {
+                && AppGraph.get().settings().playback().backgroundPlayMode == PlaybackConfig.BG_PIP) {
             int[] size = videoView.getVideoSize();
             int vWidth = size != null && size.length >= 2 ? size[0] : 0;
             int vHeight = size != null && size.length >= 2 ? size[1] : 0;

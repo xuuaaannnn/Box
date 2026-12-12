@@ -13,7 +13,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.model.HttpHeaders;
-import com.orhanobut.hawk.Hawk;
+import com.github.tvbox.osc.di.AppGraph;
 import org.json.JSONObject;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -147,7 +147,7 @@ public class FileUtils {
             LOG.i("echo-loadModule "+name);
             Matcher m = URL_JOIN.matcher(name);
             if (m.find()) {
-                if (!Hawk.get(HawkConfig.DEBUG_OPEN, false)) {
+                if (!AppGraph.get().settings().network().debugLogging) {
                     String cache = getCache(MD5.encode(name));
                     rel= cache;
                     if (StringUtils.isEmpty(cache)) {

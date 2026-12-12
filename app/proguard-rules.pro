@@ -102,7 +102,7 @@
     public <init>(android.content.Context, android.util.AttributeSet, int);
 }
 
--keep class com.orhanobut.hawk.** { *; }
+-keep class com.github.tvbox.osc.core.config.** { *; }
 
 # 保留Parcelable序列化类不被混淆
 -keep class * implements android.os.Parcelable {

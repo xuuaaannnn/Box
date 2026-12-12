@@ -21,14 +21,14 @@ import com.blankj.utilcode.util.ActivityUtils;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.callback.EmptyCallback;
 import com.github.tvbox.osc.callback.LoadingCallback;
+import com.github.tvbox.osc.core.config.PlaybackConfig;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
 import com.github.tvbox.osc.util.AppManager;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LocaleHelper;
 import com.kingja.loadsir.callback.Callback;
 import com.kingja.loadsir.core.LoadService;
 import com.kingja.loadsir.core.LoadSir;
-import com.orhanobut.hawk.Hawk;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -50,14 +50,9 @@ public abstract class BaseActivity extends AppCompatActivity implements CustomAd
 
     private static float screenRatio = -100.0f;
 
-    // takagen99 : Fix for Locale change not persist on higher Android version
     @Override
     protected void attachBaseContext(Context base) {
-        if (Hawk.get(HawkConfig.HOME_LOCALE, 0) == 0) {
-            super.attachBaseContext(LocaleHelper.onAttach(base, "zh"));
-        } else {
-            super.attachBaseContext(LocaleHelper.onAttach(base, ""));
-        }
+        super.attachBaseContext(LocaleHelper.setLocale(base, AppGraph.peekLocaleCode(base)));
     }
 
     @Override
@@ -231,7 +226,8 @@ public abstract class BaseActivity extends AppCompatActivity implements CustomAd
     }
 
     public void jumpActivity(Class<? extends BaseActivity> clazz, Bundle bundle) {
-    	if (DetailActivity.class.isAssignableFrom(clazz) && Hawk.get(HawkConfig.BACKGROUND_PLAY_TYPE, 0) == 2) {
+        if (DetailActivity.class.isAssignableFrom(clazz)
+                && AppGraph.get().settings().playback().backgroundPlayMode == PlaybackConfig.BG_PIP) {
             //1.重新打开singleTask的页面(关闭小窗) 2.关闭画中画，重进detail再开启画中画会闪退
             ActivityUtils.finishActivity(DetailActivity.class);
         }

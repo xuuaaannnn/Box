@@ -11,6 +11,7 @@ import android.text.TextUtils;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.bean.MovieSort;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.server.ControlManager;
@@ -78,7 +79,9 @@ public class DefaultConfig {
     }
 
     public static void resetApp(Context mContext){
-        //使用
+        if (AppGraph.isInitialized()) {
+            AppGraph.get().settings().resetAll();
+        }
         clearPublic(mContext);
         clearPrivate(mContext);
         restartApp();

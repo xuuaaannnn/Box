@@ -22,7 +22,6 @@ import com.github.tvbox.osc.core.search.SearchResultCache;
 import com.github.tvbox.osc.core.source.FixUrlResolver;
 import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.DefaultConfig;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.OkGoHelper;
@@ -38,7 +37,6 @@ import com.google.gson.reflect.TypeToken;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.AbsCallback;
 import com.lzy.okgo.model.Response;
-import com.orhanobut.hawk.Hawk;
 import com.thoughtworks.xstream.XStream;
 import com.thoughtworks.xstream.io.xml.DomDriver;
 
@@ -122,13 +120,9 @@ public class SourceViewModel extends ViewModel {
         // 优先检查缓存
         AbsSortXml cached = getSortCache(sourceKey);
         if (cached != null) {
-            LOG.i("echo--getSort-cached--"+sourceKey);
-            int homeRec = Hawk.get(HawkConfig.HOME_REC, 0);
-            boolean shouldUseCache = (homeRec != 1) || (cached.videoList != null && !cached.videoList.isEmpty());
-            if (shouldUseCache) {
-                sortResult.postValue(cached);
-                return;
-            }
+            LOG.i("echo--getSort-cached--" + sourceKey);
+            sortResult.postValue(cached);
+            return;
         }
 
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
@@ -156,26 +150,8 @@ public class SourceViewModel extends ViewModel {
                     } finally {
                         if (sortJson != null) {
                             final AbsSortXml sortXml = sortJson(sortResult, sortJson);
-                            if (sortXml != null && Hawk.get(HawkConfig.HOME_REC, 0) == 1) {
-                                AbsXml absXml = json(null, sortJson, sourceBean.getKey());
-                                if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
-                                    sortXml.videoList = absXml.movie.videoList;
-                                    sortResult.postValue(sortXml);
-                                    putSortCache(sourceKey, sortXml);
-                                } else {
-                                    getHomeRecList(sourceBean, null, new HomeRecCallback() {
-                                        @Override
-                                        public void done(List<Movie.Video> videos) {
-                                            sortXml.videoList = videos;
-                                            sortResult.postValue(sortXml);
-                                            putSortCache(sourceKey, sortXml);
-                                        }
-                                    });
-                                }
-                            } else {
-                                sortResult.postValue(sortXml);
-                                putSortCache(sourceKey, sortXml);
-                            }
+                            sortResult.postValue(sortXml);
+                            putSortCache(sourceKey, sortXml);
                         } else {
                             sortResult.postValue(null);
                         }
@@ -211,24 +187,8 @@ public class SourceViewModel extends ViewModel {
                                 String json = response.body();
                                 sortXml = sortJson(sortResult, json);
                             }
-                            if (sortXml != null && Hawk.get(HawkConfig.HOME_REC, 0) == 1 && sortXml.list != null && sortXml.list.videoList != null && sortXml.list.videoList.size() > 0) {
-                                ArrayList<String> ids = new ArrayList<>();
-                                for (Movie.Video vod : sortXml.list.videoList) {
-                                    ids.add(vod.id);
-                                }
-                                final AbsSortXml finalSortXml = sortXml;
-                                getHomeRecList(sourceBean, ids, new HomeRecCallback() {
-                                    @Override
-                                    public void done(List<Movie.Video> videos) {
-                                        finalSortXml.videoList = videos;
-                                        sortResult.postValue(finalSortXml);
-                                        putSortCache(sourceKey, finalSortXml);
-                                    }
-                                });
-                            } else {
-                                sortResult.postValue(sortXml);
-                                putSortCache(sourceKey, sortXml);
-                            }
+                            sortResult.postValue(sortXml);
+                            putSortCache(sourceKey, sortXml);
                         }
 
                         @Override
@@ -258,26 +218,8 @@ public class SourceViewModel extends ViewModel {
                             String sortJson = response.body();
                             if (sortJson != null) {
                                 final AbsSortXml sortXml = sortJson(sortResult, sortJson);
-                                if (sortXml != null && Hawk.get(HawkConfig.HOME_REC, 0) == 1) {
-                                    AbsXml absXml = json(null, sortJson, sourceBean.getKey());
-                                    if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
-                                        sortXml.videoList = absXml.movie.videoList;
-                                        sortResult.postValue(sortXml);
-                                        putSortCache(sourceKey, sortXml);
-                                    } else {
-                                        getHomeRecList(sourceBean, null, new HomeRecCallback() {
-                                            @Override
-                                            public void done(List<Movie.Video> videos) {
-                                                sortXml.videoList = videos;
-                                                sortResult.postValue(sortXml);
-                                                putSortCache(sourceKey, sortXml);
-                                            }
-                                        });
-                                    }
-                                } else {
-                                    sortResult.postValue(sortXml);
-                                    putSortCache(sourceKey, sortXml);
-                                }
+                                sortResult.postValue(sortXml);
+                                putSortCache(sourceKey, sortXml);
                             } else {
                                 sortResult.postValue(null);
                             }

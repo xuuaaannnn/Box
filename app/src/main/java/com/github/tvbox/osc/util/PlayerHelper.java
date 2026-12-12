@@ -2,9 +2,10 @@ package com.github.tvbox.osc.util;
 
 import android.content.Context;
 
+import com.github.tvbox.osc.core.config.PlaybackConfig;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.player.EXOmPlayer;
 import com.github.tvbox.osc.player.render.SurfaceRenderViewFactory;
-import com.orhanobut.hawk.Hawk;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -29,9 +30,10 @@ public class PlayerHelper {
     }
 
     public static void updateCfg(VideoView videoView, JSONObject playerCfg, int forcePlayerType) {
-        int playerType = Hawk.get(HawkConfig.PLAY_TYPE, PLAYER_EXO);
-        int renderType = Hawk.get(HawkConfig.PLAY_RENDER, 0);
-        int scale = Hawk.get(HawkConfig.PLAY_SCALE, 0);
+        PlaybackConfig cfg = AppGraph.get().settings().playback();
+        int playerType = cfg.playerType;
+        int renderType = cfg.renderType;
+        int scale = cfg.scaleType;
         if (playerCfg != null) {
             try {
                 if (playerCfg.has("pl")) playerType = playerCfg.getInt("pl");

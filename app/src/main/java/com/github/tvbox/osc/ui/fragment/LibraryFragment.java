@@ -22,7 +22,6 @@ import com.github.tvbox.osc.ui.adapter.CollectAdapter;
 import com.github.tvbox.osc.ui.adapter.HistoryAdapter;
 import com.github.tvbox.osc.ui.dialog.ConfirmClearDialog;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7GridLayoutManager;
@@ -51,6 +50,7 @@ public class LibraryFragment extends BaseLazyFragment {
     private HistoryAdapter historyAdapter;
     private CollectAdapter collectAdapter;
     private boolean showCollect = false;
+    private boolean deleteMode = false;
 
     public static LibraryFragment newInstance() {
         return new LibraryFragment();
@@ -112,7 +112,7 @@ public class LibraryFragment extends BaseLazyFragment {
             FastClickCheckUtil.check(view);
             VodInfo info = historyAdapter.getItem(position);
             if (info == null) return;
-            if (HawkConfig.hotVodDelete) {
+            if (deleteMode) {
                 historyAdapter.remove(position);
                 RoomDataManger.deleteVodRecord(info.sourceKey, info);
                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_HISTORY_REFRESH));
@@ -136,7 +136,7 @@ public class LibraryFragment extends BaseLazyFragment {
             FastClickCheckUtil.check(view);
             VodCollect info = collectAdapter.getItem(position);
             if (info == null) return;
-            if (HawkConfig.hotVodDelete) {
+            if (deleteMode) {
                 collectAdapter.remove(position);
                 RoomDataManger.deleteVodCollect(info.getId());
                 updateEmptyState();
@@ -157,7 +157,7 @@ public class LibraryFragment extends BaseLazyFragment {
         tabHistory.setOnClickListener(v -> switchSection(false));
         tabCollect.setOnClickListener(v -> switchSection(true));
         btnManage.setOnClickListener(v -> {
-            HawkConfig.hotVodDelete = !HawkConfig.hotVodDelete;
+            setDeleteMode(!deleteMode);
             refreshCurrentSection();
         });
         btnClear.setOnClickListener(v -> {
@@ -176,9 +176,24 @@ public class LibraryFragment extends BaseLazyFragment {
         switchSection(showCollect);
     }
 
+    private void setDeleteMode(boolean enabled) {
+        deleteMode = enabled;
+        if (historyAdapter != null) historyAdapter.setDeleteMode(enabled);
+        if (collectAdapter != null) collectAdapter.setDeleteMode(enabled);
+    }
+
+    public boolean exitDeleteMode() {
+        if (deleteMode) {
+            setDeleteMode(false);
+            refreshCurrentSection();
+            return true;
+        }
+        return false;
+    }
+
     private void switchSection(boolean collect) {
         showCollect = collect;
-        HawkConfig.hotVodDelete = false;
+        setDeleteMode(false);
         tabHistory.setSelected(!collect);
         tabCollect.setSelected(collect);
         rvGrid.setAdapter(collect ? collectAdapter : historyAdapter);
@@ -187,7 +202,7 @@ public class LibraryFragment extends BaseLazyFragment {
 
     public void refreshCurrentSection() {
         if (rvGrid == null) return;
-        btnManage.setText(HawkConfig.hotVodDelete ? "完成" : "管理");
+        btnManage.setText(deleteMode ? "完成" : "管理");
         if (showCollect) {
             List<VodCollect> items = RoomDataManger.getAllVodCollect();
             collectAdapter.setNewData(items == null ? new ArrayList<>() : items);

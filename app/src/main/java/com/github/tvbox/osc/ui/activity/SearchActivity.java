@@ -49,8 +49,9 @@ import com.github.tvbox.osc.ui.dialog.RemoteDialog;
 import com.github.tvbox.osc.ui.tv.QRCodeGen;
 import com.github.tvbox.osc.ui.tv.widget.CustomEditText;
 import com.github.tvbox.osc.ui.tv.widget.SearchKeyboard;
+import com.github.tvbox.osc.core.config.PreferenceConfig;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SearchSessionController;
@@ -63,7 +64,6 @@ import com.google.gson.JsonParser;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.AbsCallback;
 import com.lzy.okgo.model.Response;
-import com.orhanobut.hawk.Hawk;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7GridLayoutManager;
 import com.owen.tvrecyclerview.widget.V7LinearLayoutManager;
@@ -229,7 +229,7 @@ public class SearchActivity extends BaseActivity {
         });
         mGridView.setHasFixedSize(true);
         // Default to modern poster grid (1) unless user explicitly chose lite text list (0)
-        if (Hawk.get(HawkConfig.SEARCH_VIEW, 1) == 0)
+        if (AppGraph.get().settings().preference().searchViewMode == PreferenceConfig.SEARCH_VIEW_LIST)
             mGridView.setLayoutManager(new V7LinearLayoutManager(this.mContext, 1, false));
         else
             mGridView.setLayoutManager(new V7GridLayoutManager(this.mContext, 4));

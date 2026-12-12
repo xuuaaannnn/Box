@@ -24,17 +24,17 @@ import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.cache.CacheManager;
+import com.github.tvbox.osc.core.config.PlaybackConfig;
 import com.github.tvbox.osc.core.playback.PlaybackGeneration;
 import com.github.tvbox.osc.core.playback.VodEpisodeNavigator;
 import com.github.tvbox.osc.core.player.PlaybackOrigin;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.event.PlaybackFirstFrameEvent;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.player.controller.VodController;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.server.RemoteServer;
-import com.github.tvbox.osc.util.HawkConfig;
-import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.M3U8;
 import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.PlaybackResourceGuard;
@@ -45,7 +45,6 @@ import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.orhanobut.hawk.Hawk;
 
 import org.greenrobot.eventbus.EventBus;
 import org.json.JSONObject;
@@ -727,8 +726,9 @@ public final class VodPlaybackEngine {
         }
         try {
             if (!vodPlayerCfg.has("pl")) {
-                int playType = Hawk.get(HawkConfig.PLAY_TYPE, PlayerHelper.PLAYER_EXO);
-                boolean preferSourceCfg = HawkUtils.getVodPlayerPreferredConfigurationFile();
+                PlaybackConfig pCfg = AppGraph.get().settings().playback();
+                int playType = pCfg.playerType;
+                boolean preferSourceCfg = pCfg.preferSourcePlayerType;
                 int sourcePlayerType = sourceBean == null ? -1 : sourceBean.getPlayerType();
                 if (preferSourceCfg && sourcePlayerType != -1) {
                     playType = sourcePlayerType;
@@ -747,8 +747,9 @@ public final class VodPlaybackEngine {
     }
 
     private static void populateDefaultPlayerCfg(JSONObject cfg) throws Exception {
-        if (!cfg.has("pr")) cfg.put("pr", Hawk.get(HawkConfig.PLAY_RENDER, 0));
-        if (!cfg.has("sc")) cfg.put("sc", Hawk.get(HawkConfig.PLAY_SCALE, 0));
+        PlaybackConfig pCfg = AppGraph.get().settings().playback();
+        if (!cfg.has("pr")) cfg.put("pr", pCfg.renderType);
+        if (!cfg.has("sc")) cfg.put("sc", pCfg.scaleType);
         if (!cfg.has("sp")) cfg.put("sp", 1.0f);
         if (!cfg.has("st")) cfg.put("st", 0);
         if (!cfg.has("et")) cfg.put("et", 0);

@@ -21,6 +21,10 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.bean.SourceBean;
+import com.github.tvbox.osc.core.config.PlaybackConfig;
+import com.github.tvbox.osc.core.config.PreferenceConfig;
+import com.github.tvbox.osc.core.config.SettingsStore;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
 import com.github.tvbox.osc.ui.dialog.AboutDialog;
@@ -33,14 +37,11 @@ import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.AppManager;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.FileUtils;
-import com.github.tvbox.osc.util.HawkConfig;
-import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.LocaleHelper;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.PlayerHelper;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.TvFocusAnimator;
-import com.orhanobut.hawk.Hawk;
 
 import org.greenrobot.eventbus.EventBus;
 import org.jetbrains.annotations.NotNull;
@@ -67,9 +68,10 @@ public class SettingActivity extends BaseActivity {
     private SettingAdapter adapter;
     private final List<RowItem> items = new ArrayList<>();
 
+    private SettingsStore settings;
     private String initialApi;
     private int initialDns;
-    private int initialLocale;
+    private String initialLocale;
     private String cacheSizeText = "计算中...";
     private final ExecutorService cacheExecutor = AppExecutors.newSingle("setting-cache");
 
@@ -80,9 +82,10 @@ public class SettingActivity extends BaseActivity {
 
     @Override
     protected void init() {
-        initialApi = Hawk.get(HawkConfig.API_URL, "");
-        initialDns = Hawk.get(HawkConfig.DOH_URL, 0);
-        initialLocale = Hawk.get(HawkConfig.HOME_LOCALE, 0);
+        settings = AppGraph.get().settings();
+        initialApi = settings.source().apiUrl;
+        initialDns = settings.network().dohIndex;
+        initialLocale = settings.preference().localeCode;
 
         rvSettings = findViewById(R.id.rvSettings);
         tvRemoteAddress = findViewById(R.id.tvRemoteAddress);
@@ -125,26 +128,26 @@ public class SettingActivity extends BaseActivity {
 
         items.add(RowItem.header("播放与画面"));
         items.add(RowItem.row("详情页窗口预览",
-                () -> Hawk.get(HawkConfig.SHOW_PREVIEW, true) ? "开启" : "关闭",
-                () -> Hawk.put(HawkConfig.SHOW_PREVIEW, !Hawk.get(HawkConfig.SHOW_PREVIEW, true))));
+                () -> settings.playback().showPreview ? "开启" : "关闭",
+                () -> settings.updatePlayback(p -> p.toBuilder().showPreview(!p.showPreview).build())));
         items.add(RowItem.row("画面比例",
-                () -> PlayerHelper.getScaleName(Hawk.get(HawkConfig.PLAY_SCALE, 0)),
+                () -> PlayerHelper.getScaleName(settings.playback().scaleType),
                 this::openScaleDialog));
         items.add(RowItem.row("后台播放", this::displayBgPlayMode, this::openBgPlayDialog));
         items.add(RowItem.row("视频渲染",
-                () -> PlayerHelper.getRenderName(Hawk.get(HawkConfig.PLAY_RENDER, 0)),
+                () -> PlayerHelper.getRenderName(settings.playback().renderType),
                 this::toggleRenderType));
-        items.add(RowItem.row("扩展解码模式", this::displayExoRendererMode, HawkUtils::nextExoRendererMode));
+        items.add(RowItem.row("扩展解码模式", this::displayExoRendererMode, this::cycleExoRendererMode));
         items.add(RowItem.row("切片广告过滤",
-                () -> Hawk.get(HawkConfig.VIDEO_PURIFY, true) ? "开启" : "关闭",
-                () -> Hawk.put(HawkConfig.VIDEO_PURIFY, !Hawk.get(HawkConfig.VIDEO_PURIFY, true))));
+                () -> settings.playback().adPurifyEnabled ? "开启" : "关闭",
+                () -> settings.updatePlayback(p -> p.toBuilder().adPurifyEnabled(!p.adPurifyEnabled).build())));
 
         items.add(RowItem.header("系统与数据"));
         items.add(RowItem.row("历史记录上限", this::displayHistoryLimit, this::cycleHistoryLimit));
         items.add(RowItem.row("安全 DNS (DoH)", this::displayDns, this::openDnsDialog));
         items.add(RowItem.row("备份与恢复", () -> "导出 / 导入", () -> new BackupDialog(this).show()));
         items.add(RowItem.row("显示语言",
-                () -> Hawk.get(HawkConfig.HOME_LOCALE, 0) == 0 ? "简体中文" : "English",
+                () -> settings.preference().isChinese() ? "简体中文" : "English",
                 this::toggleLocale));
         items.add(RowItem.row("重置配置", () -> "恢复默认", () -> new ResetDialog(this).show()));
         items.add(RowItem.row("关于", () -> "v" + BuildConfig.VERSION_NAME, () -> new AboutDialog(this).show()));
@@ -153,7 +156,7 @@ public class SettingActivity extends BaseActivity {
     }
 
     private String displayApiUrl() {
-        String api = Hawk.get(HawkConfig.API_URL, "");
+        String api = settings.source().apiUrl;
         return TextUtils.isEmpty(api) ? "未配置" : api;
     }
 
@@ -174,25 +177,28 @@ public class SettingActivity extends BaseActivity {
     }
 
     private String displayBgPlayMode() {
-        int mode = Hawk.get(HawkConfig.BACKGROUND_PLAY_TYPE, 0);
-        if (mode == 1) return "后台音频";
-        if (mode == 2) return "画中画";
+        int mode = settings.playback().backgroundPlayMode;
+        if (mode == PlaybackConfig.BG_AUDIO) return "后台音频";
+        if (mode == PlaybackConfig.BG_PIP) return "画中画";
         return "关闭";
     }
 
     private String displayExoRendererMode() {
         String[] array = getResources().getStringArray(R.array.media_content_ExoPlayer_renderer_mode);
-        return array[HawkUtils.getExoRendererMode() % array.length];
+        return array[settings.playback().exoRendererMode % array.length];
+    }
+
+    private void cycleExoRendererMode() {
+        String[] array = getResources().getStringArray(R.array.media_content_ExoPlayer_renderer_mode);
+        settings.updatePlayback(p -> p.toBuilder().exoRendererMode((p.exoRendererMode + 1) % array.length).build());
     }
 
     private String displayHistoryLimit() {
-        int idx = Hawk.get(HawkConfig.HOME_NUM, 4);
-        if (idx < 0 || idx >= HISTORY_LIMIT_VALUES.length) idx = HISTORY_LIMIT_VALUES.length - 1;
-        return HISTORY_LIMIT_VALUES[idx] + " 条";
+        return settings.preference().historyLimitCount() + " 条";
     }
 
     private String displayDns() {
-        int pos = Hawk.get(HawkConfig.DOH_URL, 0);
+        int pos = settings.network().dohIndex;
         if (pos < 0 || pos >= OkGoHelper.dnsHttpsList.size()) pos = 0;
         return OkGoHelper.dnsHttpsList.get(pos);
     }
@@ -201,7 +207,7 @@ public class SettingActivity extends BaseActivity {
         ApiDialog dialog = new ApiDialog(this);
         EventBus.getDefault().register(dialog);
         dialog.setOnListener(api -> {
-            Hawk.put(HawkConfig.API_URL, api);
+            settings.updateSource(s -> s.toBuilder().apiUrl(api).recordApiHistory(api).build());
             adapter.notifyDataSetChanged();
         });
         dialog.setOnDismissListener(d -> {
@@ -295,13 +301,13 @@ public class SettingActivity extends BaseActivity {
 
     private void openScaleDialog() {
         List<Integer> scales = Arrays.asList(0, 1, 2, 3, 4, 5);
-        int current = Hawk.get(HawkConfig.PLAY_SCALE, 0);
+        int current = settings.playback().scaleType;
         SelectDialog<Integer> dialog = new SelectDialog<>(this);
         dialog.setTip("选择画面比例");
         dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<Integer>() {
             @Override
             public void click(Integer value, int pos) {
-                Hawk.put(HawkConfig.PLAY_SCALE, value);
+                settings.updatePlayback(p -> p.toBuilder().scaleType(value).build());
                 adapter.notifyDataSetChanged();
                 dialog.dismiss();
             }
@@ -316,13 +322,13 @@ public class SettingActivity extends BaseActivity {
 
     private void openBgPlayDialog() {
         List<String> modes = Arrays.asList("关闭", "后台音频", "画中画");
-        int current = Hawk.get(HawkConfig.BACKGROUND_PLAY_TYPE, 0);
+        int current = settings.playback().backgroundPlayMode;
         SelectDialog<String> dialog = new SelectDialog<>(this);
         dialog.setTip("后台播放模式");
         dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<String>() {
             @Override
             public void click(String value, int pos) {
-                Hawk.put(HawkConfig.BACKGROUND_PLAY_TYPE, pos);
+                settings.updatePlayback(p -> p.toBuilder().backgroundPlayMode(pos).build());
                 adapter.notifyDataSetChanged();
                 dialog.dismiss();
             }
@@ -336,23 +342,26 @@ public class SettingActivity extends BaseActivity {
     }
 
     private void toggleRenderType() {
-        int next = Hawk.get(HawkConfig.PLAY_RENDER, 0) == 0 ? 1 : 0;
-        Hawk.put(HawkConfig.PLAY_RENDER, next);
+        settings.updatePlayback(p -> p.toBuilder()
+                .renderType(p.renderType == PlaybackConfig.RENDER_TEXTURE
+                        ? PlaybackConfig.RENDER_SURFACE : PlaybackConfig.RENDER_TEXTURE)
+                .build());
     }
 
     private void cycleHistoryLimit() {
-        int next = (Hawk.get(HawkConfig.HOME_NUM, 4) + 1) % HISTORY_LIMIT_VALUES.length;
-        Hawk.put(HawkConfig.HOME_NUM, next);
+        settings.updatePreference(p -> p.toBuilder()
+                .historyLimitIndex((p.historyLimitIndex + 1) % PreferenceConfig.HISTORY_LIMIT_TIERS.length)
+                .build());
     }
 
     private void openDnsDialog() {
-        int current = Hawk.get(HawkConfig.DOH_URL, 0);
+        int current = settings.network().dohIndex;
         SelectDialog<String> dialog = new SelectDialog<>(this);
         dialog.setTip(getString(R.string.dia_dns));
         dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<String>() {
             @Override
             public void click(String value, int pos) {
-                Hawk.put(HawkConfig.DOH_URL, pos);
+                settings.updateNetwork(n -> n.toBuilder().dohIndex(pos).build());
                 String url = OkGoHelper.getDohUrl(pos);
                 OkGoHelper.dnsOverHttps.setUrl(url.isEmpty() ? null : HttpUrl.get(url));
                 OkGoHelper.clearDnsCache();
@@ -369,10 +378,10 @@ public class SettingActivity extends BaseActivity {
     }
 
     private void toggleLocale() {
-        int next = Hawk.get(HawkConfig.HOME_LOCALE, 0) == 0 ? 1 : 0;
-        Hawk.put(HawkConfig.HOME_LOCALE, next);
-        LocaleHelper.setLocale(this, next == 0 ? "zh" : "");
-        Toast.makeText(this, next == 0 ? "已切换为简体中文，返回首页生效" : "Switched to English, return to apply",
+        String next = settings.preference().isChinese() ? PreferenceConfig.LOCALE_EN : PreferenceConfig.LOCALE_ZH;
+        settings.updatePreference(p -> p.toBuilder().localeCode(next).build());
+        LocaleHelper.setLocale(this, next);
+        Toast.makeText(this, PreferenceConfig.LOCALE_ZH.equals(next) ? "已切换为简体中文，返回首页生效" : "Switched to English, return to apply",
                 Toast.LENGTH_SHORT).show();
     }
 
@@ -384,9 +393,9 @@ public class SettingActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
-        boolean apiChanged = !initialApi.equals(Hawk.get(HawkConfig.API_URL, ""));
-        boolean dnsChanged = initialDns != Hawk.get(HawkConfig.DOH_URL, 0);
-        boolean localeChanged = initialLocale != Hawk.get(HawkConfig.HOME_LOCALE, 0);
+        boolean apiChanged = !initialApi.equals(settings.source().apiUrl);
+        boolean dnsChanged = initialDns != settings.network().dohIndex;
+        boolean localeChanged = !initialLocale.equals(settings.preference().localeCode);
         if (apiChanged || dnsChanged || localeChanged) {
             AppManager.getInstance().finishAllActivity();
             if (!apiChanged) {

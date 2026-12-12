@@ -12,26 +12,32 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.cache.VodCollect;
-import com.github.tvbox.osc.util.DefaultConfig;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.ImgUtil;
 
 import java.util.ArrayList;
 
 public class CollectAdapter extends BaseQuickAdapter<VodCollect, BaseViewHolder> {
+    private boolean deleteMode = false;
+
     public CollectAdapter() {
         super(R.layout.item_grid, new ArrayList<>());
     }
 
+    public boolean isDeleteMode() {
+        return deleteMode;
+    }
+
+    public void setDeleteMode(boolean deleteMode) {
+        if (this.deleteMode != deleteMode) {
+            this.deleteMode = deleteMode;
+            notifyDataSetChanged();
+        }
+    }
+
     @Override
     protected void convert(BaseViewHolder helper, VodCollect item) {
-        // takagen99: Add Delete Mode
         FrameLayout tvDel = helper.getView(R.id.delFrameLayout);
-        if (HawkConfig.hotVodDelete) {
-            tvDel.setVisibility(View.VISIBLE);
-        } else {
-            tvDel.setVisibility(View.GONE);
-        }
+        tvDel.setVisibility(deleteMode ? View.VISIBLE : View.GONE);
 
 //        helper.setVisible(R.id.tvYear, false);
         helper.setVisible(R.id.tvLang, false);

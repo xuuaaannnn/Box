@@ -16,6 +16,7 @@ import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.cache.RoomDataManger;
 import com.github.tvbox.osc.core.search.TitleNormalizer;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
@@ -23,7 +24,6 @@ import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.activity.SearchActivity;
 import com.github.tvbox.osc.ui.adapter.ContinueWatchingAdapter;
 import com.github.tvbox.osc.ui.adapter.HomeHotVodAdapter;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.github.tvbox.osc.util.UA;
 import com.google.gson.Gson;
@@ -33,7 +33,6 @@ import com.google.gson.JsonObject;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.AbsCallback;
 import com.lzy.okgo.model.Response;
-import com.orhanobut.hawk.Hawk;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7GridLayoutManager;
 
@@ -125,12 +124,12 @@ public class UserFragment extends BaseLazyFragment {
         continueWatchingAdapter.setOnItemClickListener((adapter, view, position) -> {
             VodInfo info = continueWatchingAdapter.getItem(position);
             if (info == null) return;
-            if (HawkConfig.hotVodDelete) {
+            if (continueWatchingAdapter.isDeleteMode()) {
                 continueWatchingAdapter.remove(position);
                 RoomDataManger.deleteVodRecord(info.sourceKey, info);
                 Toast.makeText(mContext, getString(R.string.hm_hist_del), Toast.LENGTH_SHORT).show();
                 if (continueWatchingAdapter.getData().isEmpty()) {
-                    HawkConfig.hotVodDelete = false;
+                    continueWatchingAdapter.setDeleteMode(false);
                     refreshContinueWatching();
                 }
                 return;
@@ -145,8 +144,7 @@ public class UserFragment extends BaseLazyFragment {
             }
         });
         continueWatchingAdapter.setOnItemLongClickListener((adapter, view, position) -> {
-            HawkConfig.hotVodDelete = !HawkConfig.hotVodDelete;
-            continueWatchingAdapter.notifyDataSetChanged();
+            continueWatchingAdapter.setDeleteMode(!continueWatchingAdapter.isDeleteMode());
             updateContinueHint();
             return true;
         });
@@ -336,9 +334,19 @@ public class UserFragment extends BaseLazyFragment {
         return out;
     }
 
+    public boolean exitDeleteMode() {
+        if (continueWatchingAdapter != null && continueWatchingAdapter.isDeleteMode()) {
+            continueWatchingAdapter.setDeleteMode(false);
+            updateContinueHint();
+            return true;
+        }
+        return false;
+    }
+
     private void updateContinueHint() {
         if (tvContinueHint == null) return;
-        tvContinueHint.setText(HawkConfig.hotVodDelete ? "点击卡片删除 · 返回键退出" : "长按移除记录");
+        boolean deleting = continueWatchingAdapter != null && continueWatchingAdapter.isDeleteMode();
+        tvContinueHint.setText(deleting ? "点击卡片删除 · 返回键退出" : "长按移除记录");
     }
 
     private void initHomeHotVod(HomeHotVodAdapter adapter) {
@@ -348,14 +356,11 @@ public class UserFragment extends BaseLazyFragment {
             int month = cal.get(Calendar.MONTH) + 1;
             int day = cal.get(Calendar.DATE);
             String today = String.format("%d%d%d", year, month, day);
-            String requestDay = Hawk.get("home_hot_day", "");
-            if (requestDay.equals(today)) {
-                String json = Hawk.get("home_hot", "");
-                if (!json.isEmpty()) {
-                    adapter.setNewData(loadHots(json));
-                    primeInitialSpotlight(false);
-                    return;
-                }
+            String cachedJson = AppGraph.get().settings().getDailyHotCache(today);
+            if (!cachedJson.isEmpty()) {
+                adapter.setNewData(loadHots(cachedJson));
+                primeInitialSpotlight(false);
+                return;
             }
             String doubanHotURL = "https://movie.douban.com/j/new_search_subjects?sort=U&range=0,10&tags=&playable=1&start=0&year_range=" + year + "," + year;
             String userAgent = UA.random();
@@ -363,8 +368,7 @@ public class UserFragment extends BaseLazyFragment {
                 @Override
                 public void onSuccess(Response<String> response) {
                     String netJson = response.body();
-                    Hawk.put("home_hot_day", today);
-                    Hawk.put("home_hot", netJson);
+                    AppGraph.get().settings().putDailyHotCache(today, netJson);
                     mActivity.runOnUiThread(() -> {
                         adapter.setNewData(loadHots(netJson));
                         primeInitialSpotlight(false);

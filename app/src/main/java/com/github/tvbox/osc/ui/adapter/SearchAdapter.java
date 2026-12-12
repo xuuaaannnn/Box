@@ -12,10 +12,9 @@ import com.chad.library.adapter.base.BaseViewHolder;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.Movie;
-import com.github.tvbox.osc.bean.SourceBean;
-import com.github.tvbox.osc.util.HawkConfig;
+import com.github.tvbox.osc.core.config.PreferenceConfig;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.util.ImgUtil;
-import com.orhanobut.hawk.Hawk;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -23,13 +22,20 @@ import java.util.List;
 public class SearchAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHolder> {
     public static final String PAYLOAD_SOURCE_COUNT = "source_count";
 
+    private final boolean listMode;
+
     public SearchAdapter() {
-        super(Hawk.get(HawkConfig.SEARCH_VIEW, 1) == 0 ? R.layout.item_search_lite : R.layout.item_search, new ArrayList<>());
+        super(isListMode() ? R.layout.item_search_lite : R.layout.item_search, new ArrayList<>());
+        this.listMode = isListMode();
+    }
+
+    private static boolean isListMode() {
+        return AppGraph.get().settings().preference().searchViewMode == PreferenceConfig.SEARCH_VIEW_LIST;
     }
 
     @Override
     protected void convert(BaseViewHolder helper, Movie.Video item) {
-        if (Hawk.get(HawkConfig.SEARCH_VIEW, 1) == 0) {
+        if (listMode) {
             String sourceBadge = item.matchedSourceCount > 1
                     ? (item.matchedSourceCount + " 线路")
                     : "";
@@ -59,7 +65,7 @@ public class SearchAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHolder>
     public void onBindViewHolder(@NonNull BaseViewHolder holder, int position, @NonNull List<Object> payloads) {
         if (!payloads.isEmpty() && payloads.contains(PAYLOAD_SOURCE_COUNT)) {
             int dataIndex = position - getHeaderLayoutCount();
-            if (dataIndex >= 0 && dataIndex < getData().size() && Hawk.get(HawkConfig.SEARCH_VIEW, 1) != 0) {
+            if (dataIndex >= 0 && dataIndex < getData().size() && !listMode) {
                 bindSourceBadge(holder, getData().get(dataIndex));
                 return;
             }
@@ -76,10 +82,5 @@ public class SearchAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHolder>
         } else {
             tvSite.setVisibility(View.GONE);
         }
-    }
-
-    private String safeSourceName(String sourceKey) {
-        SourceBean source = ApiConfig.get().getSource(sourceKey);
-        return source == null || source.getName() == null ? "" : source.getName();
     }
 }

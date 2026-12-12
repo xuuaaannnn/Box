@@ -26,13 +26,12 @@ import androidx.media3.exoplayer.trackselection.TrackSelectionArray;
 import androidx.media3.ui.PlayerView;
 
 import com.github.tvbox.osc.base.App;
+import com.github.tvbox.osc.core.config.PlaybackConfig;
 import com.github.tvbox.osc.core.playback.PlaybackBufferPolicy;
 import com.github.tvbox.osc.core.playback.PlaybackSpeedPolicy;
-import com.github.tvbox.osc.util.HawkConfig;
-import com.github.tvbox.osc.util.HawkUtils;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.util.LowEndProfile;
 import com.github.tvbox.osc.util.PlayerHelper;
-import com.orhanobut.hawk.Hawk;
 
 import java.util.Locale;
 import java.util.Map;
@@ -108,10 +107,15 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     @Override
     public void initPlayer() {
         if (mRenderersFactory == null) {
-            mRenderersFactory = HawkUtils.createExoRendererActualValue(mAppContext);
+            mRenderersFactory = new DefaultRenderersFactory(mAppContext);
         }
-        //https://github.com/androidx/media/blob/release/libraries/decoder_ffmpeg/README.md
-        mRenderersFactory.setExtensionRendererMode(HawkUtils.getExoRendererModeActualValue());
+        int exoExtMode = AppGraph.get().settings().playback().exoRendererMode;
+        int rendererModeValue = exoExtMode == PlaybackConfig.EXO_EXT_ON
+                ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                : (exoExtMode == PlaybackConfig.EXO_EXT_OFF
+                ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
+        mRenderersFactory.setExtensionRendererMode(rendererModeValue);
         mRenderersFactory.setEnableDecoderFallback(true);
 
         if (mTrackSelector == null) {
@@ -375,7 +379,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void onPlayerError(@NonNull PlaybackException error) {
         errorCode = error.errorCode;
         Log.e("tag--", "" + error.errorCode);
-        String proxyServer = Hawk.get(HawkConfig.PROXY_SERVER, "");
+        String proxyServer = AppGraph.get().settings().network().proxyServer;
         if ("".equals(proxyServer)) {
             if (retriedTimes == 0) {
                 retriedTimes = 1;

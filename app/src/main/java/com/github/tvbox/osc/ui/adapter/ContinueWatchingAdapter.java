@@ -10,7 +10,6 @@ import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.chad.library.adapter.base.BaseViewHolder;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.bean.VodInfo;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.ImgUtil;
 
 import java.util.ArrayList;
@@ -19,15 +18,27 @@ import java.util.ArrayList;
  * Apple TV / Infuse style 16:9 "Continue Watching" (Up Next) card adapter.
  */
 public class ContinueWatchingAdapter extends BaseQuickAdapter<VodInfo, BaseViewHolder> {
+    private boolean deleteMode = false;
 
     public ContinueWatchingAdapter() {
         super(R.layout.item_continue_watching, new ArrayList<>());
     }
 
+    public boolean isDeleteMode() {
+        return deleteMode;
+    }
+
+    public void setDeleteMode(boolean deleteMode) {
+        if (this.deleteMode != deleteMode) {
+            this.deleteMode = deleteMode;
+            notifyDataSetChanged();
+        }
+    }
+
     @Override
     protected void convert(BaseViewHolder helper, VodInfo item) {
         FrameLayout tvDel = helper.getView(R.id.delFrameLayout);
-        tvDel.setVisibility(HawkConfig.hotVodDelete ? View.VISIBLE : View.GONE);
+        tvDel.setVisibility(deleteMode ? View.VISIBLE : View.GONE);
 
         helper.setText(R.id.tvName, item.name == null ? "" : item.name);
 

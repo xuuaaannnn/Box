@@ -46,13 +46,12 @@ import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.adapter.ParseAdapter;
 import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
 import com.github.tvbox.osc.ui.dialog.SelectDialog;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.PlayerHelper;
 import com.github.tvbox.osc.util.ScreenUtils;
 import com.github.tvbox.osc.util.SubtitleHelper;
 import com.github.tvbox.osc.util.VideoParseRuler;
-import com.orhanobut.hawk.Hawk;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7LinearLayoutManager;
 
@@ -935,12 +934,13 @@ public class VodController extends BaseController {
         mPlayerTimeStepBtn.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View view) {
-                int step = Hawk.get(HawkConfig.PLAY_TIME_STEP, 5);
+                int step = AppGraph.get().settings().playback().seekStepSeconds;
                 step += 5;
                 if (step > 30) {
                     step = 5;
                 }
-                Hawk.put(HawkConfig.PLAY_TIME_STEP, step);
+                final int nextStep = step;
+                AppGraph.get().settings().updatePlayback(p -> p.toBuilder().seekStepSeconds(nextStep).build());
                 updatePlayerCfgView();
             }
         });
@@ -948,7 +948,7 @@ public class VodController extends BaseController {
         mPlayerTimeStepBtn.setOnLongClickListener(new OnLongClickListener() {
             @Override
             public boolean onLongClick(View view) {
-                Hawk.put(HawkConfig.PLAY_TIME_STEP, 5);
+                AppGraph.get().settings().updatePlayback(p -> p.toBuilder().seekStepSeconds(5).build());
                 updatePlayerCfgView();
                 return true;
             }
@@ -965,7 +965,7 @@ public class VodController extends BaseController {
         mBack.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View view) {
-                boolean showPreview = Hawk.get(HawkConfig.SHOW_PREVIEW, true);
+                boolean showPreview = AppGraph.get().settings().playback().showPreview;
                 if (showPreview) {
                     mTopRoot.setVisibility(GONE);
                     mBottomRoot.setVisibility(GONE);
@@ -989,14 +989,14 @@ public class VodController extends BaseController {
         });
 
         //屏显开关
-        mTopRoot2.setVisibility(Hawk.get(HawkConfig.SCREEN_DISPLAY, GONE));
+        mTopRoot2.setVisibility(AppGraph.get().settings().playback().hudTopBarVisible ? VISIBLE : GONE);
         mScreendisplay.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View view) {
-                mTopRoot2.setVisibility(mTopRoot2.getVisibility() == VISIBLE ? GONE : VISIBLE);
-                Hawk.put(HawkConfig.SCREEN_DISPLAY, mTopRoot2.getVisibility());
+                boolean nextVisible = mTopRoot2.getVisibility() != VISIBLE;
+                mTopRoot2.setVisibility(nextVisible ? VISIBLE : GONE);
+                AppGraph.get().settings().updatePlayback(p -> p.toBuilder().hudTopBarVisible(nextVisible).build());
                 hideBottom();
-                //Toast.makeText(getContext(), "点击显示网速 播放进度 时间", Toast.LENGTH_SHORT).show();
             }
         });
 
@@ -1061,7 +1061,7 @@ public class VodController extends BaseController {
             mFFwdTxt.setText("x" + mPlayerConfig.optDouble("sp", 1.0));
             mPlayerTimeStartBtn.setText(PlayerUtils.stringForTime(mPlayerConfig.getInt("st") * 1000));
             mPlayerTimeSkipBtn.setText(PlayerUtils.stringForTime(mPlayerConfig.getInt("et") * 1000));
-            mPlayerTimeStepBtn.setText(Hawk.get(HawkConfig.PLAY_TIME_STEP, 5) + "s");
+            mPlayerTimeStepBtn.setText(AppGraph.get().settings().playback().seekStepSeconds + "s");
 //            mSubtitleBtn.setVisibility(playerType == 1 ? VISIBLE : GONE);
 //            mAudioTrackBtn.setVisibility(playerType == 1 ? VISIBLE : GONE);
         } catch (JSONException e) {
@@ -1360,7 +1360,7 @@ public class VodController extends BaseController {
 
     void increaseTime(String type) {
         try {
-            int step = Hawk.get(HawkConfig.PLAY_TIME_STEP, 5);
+            int step = AppGraph.get().settings().playback().seekStepSeconds;
             int time = mPlayerConfig.getInt(type);
             time += step;
             if (time > 30 * 10)
@@ -1382,7 +1382,7 @@ public class VodController extends BaseController {
 
     void decreaseTime(String type) {
         try {
-            int step = Hawk.get(HawkConfig.PLAY_TIME_STEP, 5);
+            int step = AppGraph.get().settings().playback().seekStepSeconds;
             int time = mPlayerConfig.getInt(type);
             time -= step;
             if (time < 0)

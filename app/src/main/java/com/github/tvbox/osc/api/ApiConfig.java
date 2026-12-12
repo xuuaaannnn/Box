@@ -13,12 +13,12 @@ import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.core.config.ConfigCacheStore;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.util.AES;
 import com.github.tvbox.osc.util.AdBlocker;
 import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.DefaultConfig;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.M3U8;
 import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.FileUtils;
@@ -31,7 +31,6 @@ import com.google.gson.JsonObject;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.AbsCallback;
 import com.lzy.okgo.model.Response;
-import com.orhanobut.hawk.Hawk;
 
 import org.apache.commons.lang3.StringUtils;
 import org.json.JSONObject;
@@ -166,7 +165,7 @@ public class ApiConfig {
     }
 
     private String configuredApiUrl() {
-        return Hawk.get(HawkConfig.API_URL, App.getInstance().getString(R.string.app_source));
+        return AppGraph.get().effectiveApiUrl();
     }
 
     private File configCache(String apiUrl) {
@@ -432,7 +431,7 @@ public class ApiConfig {
         sourceBeanList.clear();
         sourceBeanList.putAll(parsedSources);
         if (sourceBeanList.size() > 0) {
-            String home = Hawk.get(HawkConfig.HOME_API, "");
+            String home = AppGraph.get().settings().source().homeSourceKey;
             SourceBean sh = getSource(home);
             if (sh == null || sh.getHide() == 1)
                 setSourceBean(firstSite);
@@ -461,7 +460,7 @@ public class ApiConfig {
         }
         // 获取默认解析
         if (parseBeanList != null && parseBeanList.size() > 0) {
-            String defaultParse = Hawk.get(HawkConfig.DEFAULT_PARSE, "");
+            String defaultParse = AppGraph.get().settings().source().defaultParseName;
             if (!TextUtils.isEmpty(defaultParse))
                 for (ParseBean pb : parseBeanList) {
                     if (pb.getName().equals(defaultParse))
@@ -604,15 +603,19 @@ public class ApiConfig {
 
     public void setSourceBean(SourceBean sourceBean) {
         this.mHomeSource = sourceBean;
-        Hawk.put(HawkConfig.HOME_API, sourceBean.getKey());
+        if (sourceBean != null) {
+            AppGraph.get().settings().updateSource(s -> s.toBuilder().homeSourceKey(sourceBean.getKey()).build());
+        }
     }
 
     public void setDefaultParse(ParseBean parseBean) {
         if (this.mDefaultParse != null)
             this.mDefaultParse.setDefault(false);
         this.mDefaultParse = parseBean;
-        Hawk.put(HawkConfig.DEFAULT_PARSE, parseBean.getName());
-        parseBean.setDefault(true);
+        if (parseBean != null) {
+            AppGraph.get().settings().updateSource(s -> s.toBuilder().defaultParseName(parseBean.getName()).build());
+            parseBean.setDefault(true);
+        }
     }
 
     public ParseBean getDefaultParse() {

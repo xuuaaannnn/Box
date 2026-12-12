@@ -42,11 +42,9 @@ import com.github.tvbox.osc.ui.tv.widget.FixedSpeedScroller;
 import com.github.tvbox.osc.ui.tv.widget.NoScrollViewPager;
 import com.github.tvbox.osc.util.AppManager;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.ImgUtil;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.TvFocusAnimator;
-import com.orhanobut.hawk.Hawk;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7LinearLayoutManager;
 
@@ -250,11 +248,6 @@ public class HomeActivity extends BaseActivity {
         setLoadSir(this.contentLayout);
     }
 
-    public static void homeRecf() {
-        int homeRec = Hawk.get(HawkConfig.HOME_REC, -1);
-        Hawk.put(HawkConfig.HOME_REC, homeRec == 0 ? 2 : 0);
-    }
-
     public static boolean reHome(Context appContext) {
         Intent intent = new Intent(appContext, HomeActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
@@ -420,19 +413,14 @@ public class HomeActivity extends BaseActivity {
             refreshEmpty();
             return;
         }
-        if (HawkConfig.hotVodDelete) {
-            HawkConfig.hotVodDelete = false;
-            if (UserFragment.continueWatchingAdapter != null) {
-                UserFragment.continueWatchingAdapter.notifyDataSetChanged();
+        if (currentSelected >= 0 && currentSelected < fragments.size()) {
+            BaseLazyFragment current = fragments.get(currentSelected);
+            if (current instanceof UserFragment && ((UserFragment) current).exitDeleteMode()) {
+                return;
             }
-            if (UserFragment.homeHotVodAdapter != null) {
-                UserFragment.homeHotVodAdapter.notifyDataSetChanged();
+            if (current instanceof LibraryFragment && ((LibraryFragment) current).exitDeleteMode()) {
+                return;
             }
-            if (currentSelected >= 0 && currentSelected < fragments.size()
-                    && fragments.get(currentSelected) instanceof LibraryFragment) {
-                ((LibraryFragment) fragments.get(currentSelected)).refreshCurrentSection();
-            }
-            return;
         }
 
         if (this.fragments.isEmpty() || this.sortFocused >= this.fragments.size() || this.sortFocused < 0) {

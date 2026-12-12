@@ -12,11 +12,7 @@ import com.chad.library.adapter.base.BaseViewHolder;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.Movie;
-import com.github.tvbox.osc.bean.SourceBean;
-import com.github.tvbox.osc.util.DefaultConfig;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.ImgUtil;
-import com.orhanobut.hawk.Hawk;
 
 import java.util.ArrayList;
 import me.jessyan.autosize.utils.AutoSizeUtils;
@@ -40,13 +36,8 @@ public class HomeHotVodAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHol
     @Override
     protected void convert(BaseViewHolder helper, Movie.Video item) {
 
-        // takagen99: Add Delete Mode
         FrameLayout tvDel = helper.getView(R.id.delFrameLayout);
-        if (HawkConfig.hotVodDelete) {
-            tvDel.setVisibility(View.VISIBLE);
-        } else {
-            tvDel.setVisibility(View.GONE);
-        }
+        tvDel.setVisibility(View.GONE);
 
         TextView tvYear = helper.getView(R.id.tvYear);
         if (TextUtils.isEmpty(tvYearValue)) {

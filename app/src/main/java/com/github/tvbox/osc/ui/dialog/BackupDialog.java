@@ -3,7 +3,6 @@ package com.github.tvbox.osc.ui.dialog;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.os.Environment;
 import android.os.Handler;
 import android.view.View;
@@ -13,8 +12,8 @@ import androidx.annotation.NonNull;
 
 import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.github.tvbox.osc.R;
-import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.data.AppDataManager;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.adapter.BackupAdapter;
 import com.github.tvbox.osc.util.DefaultConfig;
@@ -24,15 +23,14 @@ import com.hjq.permissions.XXPermissions;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 
 import org.jetbrains.annotations.NotNull;
-import org.json.JSONObject;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Date;
-import java.util.Iterator;
 import java.util.List;
 
 public class BackupDialog extends BaseDialog {
@@ -131,33 +129,15 @@ public class BackupDialog extends BaseDialog {
             if (backup.exists()) {
                 File db = new File(backup, "sqlite");
                 if (AppDataManager.restore(db)) {
-                    byte[] data = FileUtils.readSimple(new File(backup, "hawk"));
-                    if (data != null) {
-                        String hawkJson = new String(data, "UTF-8");
-                        JSONObject jsonObject = new JSONObject(hawkJson);
-                        Iterator<String> it = jsonObject.keys();
-                        SharedPreferences sharedPreferences = App.getInstance().getSharedPreferences("Hawk2", Context.MODE_PRIVATE);
-                        while (it.hasNext()) {
-                            String key = it.next();
-                            String value = jsonObject.getString(key);
-                            if (key.equals("cipher_key")) {
-                                App.getInstance().getSharedPreferences("crypto.KEY_256", Context.MODE_PRIVATE).edit().putString(key, value).commit();
-                            } else {
-                                sharedPreferences.edit().putString(key, value).commit();
-                            }
-                        }
-                        Toast.makeText(getContext(), HomeActivity.getRes().getString(R.string.set_rest_ok), Toast.LENGTH_SHORT).show();
-                        new Handler().postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                restartApp();
-                            }
-                        }, 3000);
+                    byte[] data = FileUtils.readSimple(new File(backup, "settings.json"));
+                    if (data != null && AppGraph.get().settings().importJson(new String(data, StandardCharsets.UTF_8))) {
+                        Toast.makeText(getContext(), getContext().getString(R.string.set_rest_ok), Toast.LENGTH_SHORT).show();
+                        new Handler().postDelayed(this::restartApp, 2000);
                     } else {
-                        Toast.makeText(getContext(), HomeActivity.getRes().getString(R.string.set_rest_fail_hk), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(getContext(), getContext().getString(R.string.set_rest_fail_hk), Toast.LENGTH_SHORT).show();
                     }
                 } else {
-                    Toast.makeText(getContext(), HomeActivity.getRes().getString(R.string.set_rest_fail_db), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(), getContext().getString(R.string.set_rest_fail_db), Toast.LENGTH_SHORT).show();
                 }
             }
         } catch (Throwable e) {
@@ -188,23 +168,15 @@ public class BackupDialog extends BaseDialog {
             backup.mkdirs();
             File db = new File(backup, "sqlite");
             if (AppDataManager.backup(db)) {
-                SharedPreferences sharedPreferences = App.getInstance().getSharedPreferences("Hawk2", Context.MODE_PRIVATE);
-                JSONObject jsonObject = new JSONObject();
-                for (String key : sharedPreferences.getAll().keySet()) {
-                    jsonObject.put(key, sharedPreferences.getString(key, ""));
-                }
-                sharedPreferences = App.getInstance().getSharedPreferences("crypto.KEY_256", Context.MODE_PRIVATE);
-                for (String key : sharedPreferences.getAll().keySet()) {
-                    jsonObject.put(key, sharedPreferences.getString(key, ""));
-                }
-                if (!FileUtils.writeSimple(jsonObject.toString().getBytes("UTF-8"), new File(backup, "hawk"))) {
+                String settingsJson = AppGraph.get().settings().exportJson();
+                if (!FileUtils.writeSimple(settingsJson.getBytes(StandardCharsets.UTF_8), new File(backup, "settings.json"))) {
                     backup.delete();
-                    Toast.makeText(getContext(), HomeActivity.getRes().getString(R.string.set_bkup_fail_hk), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(), getContext().getString(R.string.set_bkup_fail_hk), Toast.LENGTH_SHORT).show();
                 } else {
-                    Toast.makeText(getContext(), HomeActivity.getRes().getString(R.string.set_bkup_ok), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(), getContext().getString(R.string.set_bkup_ok), Toast.LENGTH_SHORT).show();
                 }
             } else {
-                Toast.makeText(getContext(), HomeActivity.getRes().getString(R.string.set_bkup_fail_db), Toast.LENGTH_SHORT).show();
+                Toast.makeText(getContext(), getContext().getString(R.string.set_bkup_fail_db), Toast.LENGTH_SHORT).show();
                 backup.delete();
             }
         } catch (Throwable e) {

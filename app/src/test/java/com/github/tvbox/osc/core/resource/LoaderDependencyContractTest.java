@@ -14,7 +14,7 @@ public class LoaderDependencyContractTest {
         String api = read("src/main/java/com/github/tvbox/osc/api/ApiConfig.java");
         assertFalse(api.contains("com.github.tvbox.osc.ui.activity.HomeActivity"));
         assertFalse(api.contains("HomeActivity.getRes()"));
-        assertTrue(api.contains("App.getInstance().getString(R.string.app_source)"));
+        assertTrue(api.contains("AppGraph.get().effectiveApiUrl()"));
         assertFalse(api.contains("activity.getString(R.string.app_source)"));
     }
 

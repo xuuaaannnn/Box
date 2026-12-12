@@ -61,8 +61,9 @@ import com.github.tvbox.osc.ui.dialog.PushDialog;
 import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.ui.fragment.PlayFragment;
 import com.github.tvbox.osc.util.AppExecutors;
+import com.github.tvbox.osc.core.config.PlaybackConfig;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
-import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.ImgUtil;
 import com.github.tvbox.osc.util.TvFocusAnimator;
 import com.github.tvbox.osc.util.SearchHelper;
@@ -72,7 +73,6 @@ import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.AbsCallback;
 import com.lzy.okgo.model.Response;
-import com.orhanobut.hawk.Hawk;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7GridLayoutManager;
 import com.owen.tvrecyclerview.widget.V7LinearLayoutManager;
@@ -160,7 +160,7 @@ public class DetailActivity extends BaseActivity {
 
     // preview : true 开启 false 关闭
     VodInfo previewVodInfo = null;
-    boolean showPreview = Hawk.get(HawkConfig.SHOW_PREVIEW, true);
+    boolean showPreview = AppGraph.get().settings().playback().showPreview;
     public boolean fullWindows = false;
     ViewGroup.LayoutParams windowsPreview = null;
     ViewGroup.LayoutParams windowsFull = null;
@@ -234,7 +234,7 @@ public class DetailActivity extends BaseActivity {
                 public void onReceive(Context context, Intent intent) {
                     String action = intent.getAction();
                     if (action != null && action.equals(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)) {
-                        openBackgroundPlay = Hawk.get(HawkConfig.BACKGROUND_PLAY_TYPE, 0) == 1 && playFragment.getPlayer() != null && playFragment.getPlayer().isPlaying();
+                        openBackgroundPlay = AppGraph.get().settings().playback().backgroundPlayMode == PlaybackConfig.BG_AUDIO && playFragment.getPlayer() != null && playFragment.getPlayer().isPlaying();
                     }
                 }
             };
@@ -1267,7 +1267,8 @@ public class DetailActivity extends BaseActivity {
     @Override
     public void onUserLeaveHint() {
         // takagen99 : Additional check for external player
-        if (supportsPiPMode() && showPreview && !playFragment.extPlay && Hawk.get(HawkConfig.BACKGROUND_PLAY_TYPE, 0) == 2) {
+        if (supportsPiPMode() && showPreview && !playFragment.extPlay
+                && AppGraph.get().settings().playback().backgroundPlayMode == PlaybackConfig.BG_PIP) {
             // 创建一个Intent对象，模拟按下Home键
             try { //部分电视使用该方法启动首页闪退比如小米的澎湃OS
                 Intent intent = new Intent(Intent.ACTION_MAIN);
@@ -1384,7 +1385,7 @@ public class DetailActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
-        boolean showPreview = Hawk.get(HawkConfig.SHOW_PREVIEW, true);
+        boolean showPreview = AppGraph.get().settings().playback().showPreview;
         if (fullWindows) {
             if (playFragment.onBackPressed())
                 return;

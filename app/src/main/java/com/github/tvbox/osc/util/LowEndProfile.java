@@ -5,7 +5,7 @@ import android.content.Context;
 import android.os.Build;
 
 import com.github.tvbox.osc.core.playback.PlaybackBufferPolicy;
-import com.orhanobut.hawk.Hawk;
+import com.github.tvbox.osc.di.AppGraph;
 
 /**
  * Device capability helper detecting low-RAM Android TV boxes (512MB–2GB RAM)
@@ -38,7 +38,7 @@ public final class LowEndProfile {
 
     private static boolean isForcedLowEnd() {
         try {
-            return Boolean.TRUE.equals(Hawk.get(HawkConfig.LOW_END_MODE, false));
+            return AppGraph.isInitialized() && AppGraph.get().settings().preference().lowEndMode;
         } catch (Throwable ignored) {
             return false;
         }
