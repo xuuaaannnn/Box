@@ -5,7 +5,9 @@ import android.content.Context;
 import android.os.SystemClock;
 
 import com.github.tvbox.osc.bean.VodInfo;
-import com.github.tvbox.osc.cache.CacheManager;
+import com.github.tvbox.osc.core.history.EpisodeKey;
+import com.github.tvbox.osc.core.history.RouteProgressResolver;
+import com.github.tvbox.osc.core.history.WorkKey;
 import com.github.tvbox.osc.core.playback.BoundedPreparationQueue;
 import com.github.tvbox.osc.core.playback.M3u8EvidenceFilter;
 import com.github.tvbox.osc.core.playback.PlaybackGeneration;
@@ -18,7 +20,6 @@ import com.github.tvbox.osc.player.thirdparty.ReexPlayer;
 import com.github.tvbox.osc.server.RemoteServer;
 import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.util.M3U8;
-import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.PlaybackAssistant;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.util.PlayerHelper;
@@ -96,7 +97,8 @@ public final class PlaybackSessionCoordinator {
         String sourceKey = host.sourceKey();
         VodInfo vod = host.vodInfo();
         if (ttff >= 0.0d && sourceKey != null) {
-            SourceHealthManager.recordSuccess(sourceKey, vod == null ? null : vod.id, ttff, videoHeight);
+            String workKey = vod == null ? null : WorkKey.of(vod.name, sourceKey, vod.id);
+            SourceHealthManager.recordSuccess(sourceKey, workKey, ttff, videoHeight);
         }
     }
 
@@ -104,7 +106,8 @@ public final class PlaybackSessionCoordinator {
         String sourceKey = host.sourceKey();
         VodInfo vod = host.vodInfo();
         if (sourceKey != null) {
-            SourceHealthManager.recordFailure(sourceKey, vod == null ? null : vod.id);
+            String workKey = vod == null ? null : WorkKey.of(vod.name, sourceKey, vod.id);
+            SourceHealthManager.recordFailure(sourceKey, workKey);
         }
     }
 
@@ -130,13 +133,16 @@ public final class PlaybackSessionCoordinator {
     public ProgressManager createProgressManager() {
         return new ProgressManager() {
             @Override
-            public void saveProgress(String url, long progress) {
+            public void saveProgress(String encodedKey, long progress) {
                 if (host.videoDuration() == 0) return;
-                CacheManager.save(MD5.string2MD5(url), progress);
+                EpisodeKey key = resolveEpisodeKey(encodedKey);
+                if (key != null) {
+                    AppGraph.get().watchHistory().saveEpisodeProgress(key, progress, host.videoDuration());
+                }
             }
 
             @Override
-            public long getSavedProgress(String url) {
+            public long getSavedProgress(String encodedKey) {
                 int st = 0;
                 JSONObject cfg = host.playerConfig();
                 if (cfg != null) {
@@ -147,14 +153,31 @@ public final class PlaybackSessionCoordinator {
                     }
                 }
                 long skip = st * 1000L;
-                Object cached = CacheManager.getCache(MD5.string2MD5(url));
-                if (!(cached instanceof Number)) {
-                    return skip;
+                EpisodeKey key = resolveEpisodeKey(encodedKey);
+                if (key == null) return skip;
+                RouteProgressResolver.ResumeDecision decision = AppGraph.get().watchHistory()
+                        .resolveResume(key, host.videoDuration(), skip);
+                if (decision.mode == RouteProgressResolver.Mode.CROSS_ROUTE_ALIGNED
+                        || decision.mode == RouteProgressResolver.Mode.CROSS_ROUTE_PROVISIONAL) {
+                    host.onToast("已定位至上次观看进度");
+                } else if (decision.mode == RouteProgressResolver.Mode.DURATION_MISMATCH) {
+                    host.onToast("线路片长差异较大，从头播放");
                 }
-                long rec = ((Number) cached).longValue();
-                return Math.max(rec, skip);
+                return decision.positionMs;
             }
         };
+    }
+
+    private EpisodeKey resolveEpisodeKey(String encodedKey) {
+        EpisodeKey decoded = EpisodeKey.decode(encodedKey);
+        if (decoded != null) return decoded;
+        VodInfo vod = host.vodInfo();
+        if (vod == null || vod.id == null) return null;
+        String effectiveSource = (vod.sourceKey != null && !vod.sourceKey.isEmpty())
+                ? vod.sourceKey : host.sourceKey();
+        String workKey = WorkKey.of(vod.name, effectiveSource, vod.id);
+        EpisodeKey fallback = new EpisodeKey(workKey, effectiveSource, vod.id, vod.playFlag, vod.getplayIndex());
+        return fallback.isValid() ? fallback : null;
     }
 
     public void onProgressTick(int positionMs, int durationMs) {
@@ -220,10 +243,15 @@ public final class PlaybackSessionCoordinator {
             host.onToast("即将播放下一集：" + (next == null ? "" : next.name));
         }
         if (actions.triggerRollover && hasNext) {
-            String progressKey = host.progressKey();
-            if (progressKey != null) CacheManager.delete(MD5.string2MD5(progressKey), 0);
-            String nextKey = vod.sourceKey + vod.id + vod.playFlag + (vod.getplayIndex() + 1);
-            CacheManager.save(MD5.string2MD5(nextKey), 0L);
+            EpisodeKey curKey = resolveEpisodeKey(host.progressKey());
+            if (curKey != null) {
+                AppGraph.get().watchHistory().clearEpisodeProgress(curKey);
+            }
+            String effectiveSource = (vod.sourceKey != null && !vod.sourceKey.isEmpty())
+                    ? vod.sourceKey : host.sourceKey();
+            String workKey = WorkKey.of(vod.name, effectiveSource, vod.id);
+            EpisodeKey nextKey = new EpisodeKey(workKey, effectiveSource, vod.id, vod.playFlag, vod.getplayIndex() + 1);
+            AppGraph.get().watchHistory().saveEpisodeProgress(nextKey, 0L, 0L);
         }
     }
 

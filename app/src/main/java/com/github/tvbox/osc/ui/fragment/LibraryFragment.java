@@ -10,10 +10,10 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseLazyFragment;
 import com.github.tvbox.osc.bean.VodInfo;
-import com.github.tvbox.osc.cache.RoomDataManger;
-import com.github.tvbox.osc.cache.VodCollect;
-import com.github.tvbox.osc.core.search.TitleNormalizer;
+import com.github.tvbox.osc.core.history.WorkKey;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.event.RefreshEvent;
+import com.github.tvbox.osc.storage.db.FavoriteEntity;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
 import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.activity.PushActivity;
@@ -90,7 +90,7 @@ public class LibraryFragment extends BaseLazyFragment {
                 if (mActivity instanceof HomeActivity) {
                     String pic = null;
                     if (showCollect && collectAdapter != null && position >= 0 && position < collectAdapter.getData().size()) {
-                        VodCollect c = collectAdapter.getData().get(position);
+                        FavoriteEntity c = collectAdapter.getData().get(position);
                         if (c != null) pic = c.pic;
                     } else if (!showCollect && historyAdapter != null && position >= 0 && position < historyAdapter.getData().size()) {
                         VodInfo h = historyAdapter.getData().get(position);
@@ -114,7 +114,7 @@ public class LibraryFragment extends BaseLazyFragment {
             if (info == null) return;
             if (deleteMode) {
                 historyAdapter.remove(position);
-                RoomDataManger.deleteVodRecord(info.sourceKey, info);
+                AppGraph.get().watchHistory().deleteWork(WorkKey.of(info.name, info.sourceKey, info.id));
                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_HISTORY_REFRESH));
                 updateEmptyState();
                 return;
@@ -134,22 +134,22 @@ public class LibraryFragment extends BaseLazyFragment {
         collectAdapter = new CollectAdapter();
         collectAdapter.setOnItemClickListener((adapter, view, position) -> {
             FastClickCheckUtil.check(view);
-            VodCollect info = collectAdapter.getItem(position);
+            FavoriteEntity info = collectAdapter.getItem(position);
             if (info == null) return;
             if (deleteMode) {
                 collectAdapter.remove(position);
-                RoomDataManger.deleteVodCollect(info.getId());
+                AppGraph.get().favorites().remove(info.workKey);
                 updateEmptyState();
                 return;
             }
-            if (ApiConfig.get().getSource(info.sourceKey) != null) {
+            if (ApiConfig.get().getSource(info.preferredSourceKey) != null) {
                 Bundle bundle = new Bundle();
-                bundle.putString("id", info.vodId);
-                bundle.putString("sourceKey", info.sourceKey);
+                bundle.putString("id", info.preferredVodId);
+                bundle.putString("sourceKey", info.preferredSourceKey);
                 jumpActivity(DetailActivity.class, bundle);
             } else {
                 Intent intent = new Intent(mContext, SearchActivity.class);
-                intent.putExtra("title", info.name);
+                intent.putExtra("title", info.title);
                 startActivity(intent);
             }
         });
@@ -171,8 +171,8 @@ public class LibraryFragment extends BaseLazyFragment {
         });
 
         // Default to Favorites if user has saved items, otherwise Watch History.
-        List<VodCollect> collects = RoomDataManger.getAllVodCollect();
-        showCollect = collects != null && !collects.isEmpty();
+        List<FavoriteEntity> collects = AppGraph.get().favorites().listAll();
+        showCollect = !collects.isEmpty();
         switchSection(showCollect);
     }
 
@@ -204,23 +204,11 @@ public class LibraryFragment extends BaseLazyFragment {
         if (rvGrid == null) return;
         btnManage.setText(deleteMode ? "完成" : "管理");
         if (showCollect) {
-            List<VodCollect> items = RoomDataManger.getAllVodCollect();
-            collectAdapter.setNewData(items == null ? new ArrayList<>() : items);
+            List<FavoriteEntity> items = AppGraph.get().favorites().listAll();
+            collectAdapter.setNewData(items);
         } else {
-            List<VodInfo> raw = RoomDataManger.getAllVodRecord(80);
-            List<VodInfo> dedup = new ArrayList<>();
-            if (raw != null) {
-                Set<String> seen = new LinkedHashSet<>();
-                for (VodInfo info : raw) {
-                    if (info == null) continue;
-                    String norm = TitleNormalizer.normalize(info.name);
-                    String key = norm.isEmpty() ? (info.sourceKey + ":" + info.id) : norm;
-                    if (seen.add(key)) {
-                        dedup.add(info);
-                    }
-                }
-            }
-            historyAdapter.setNewData(dedup);
+            List<VodInfo> items = AppGraph.get().watchHistory().listRecent(80);
+            historyAdapter.setNewData(items);
         }
         updateEmptyState();
     }

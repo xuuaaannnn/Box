@@ -44,8 +44,9 @@ import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.bean.VodSeriesGroup;
-import com.github.tvbox.osc.cache.RoomDataManger;
 import com.github.tvbox.osc.core.history.HistoryRepository;
+import com.github.tvbox.osc.core.history.WorkKey;
+import com.github.tvbox.osc.storage.WatchHistoryRepository;
 import com.github.tvbox.osc.core.search.TitleNormalizer;
 import com.github.tvbox.osc.core.vod.EpisodeGroupPartitioner;
 import com.github.tvbox.osc.event.RefreshEvent;
@@ -339,13 +340,15 @@ public class DetailActivity extends BaseActivity {
         tvCollect.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (vodInfo == null) return;
                 String text = tvCollect.getText().toString();
                 if (getString(R.string.det_fav_unstar).equals(text)) {
-                    RoomDataManger.insertVodCollect(sourceKey, vodInfo);
+                    AppGraph.get().favorites().add(sourceKey, vodInfo);
                     Toast.makeText(DetailActivity.this, getString(R.string.det_fav_add), Toast.LENGTH_SHORT).show();
                     tvCollect.setText(getString(R.string.det_fav_star));
                 } else {
-                    RoomDataManger.deleteVodCollect(sourceKey, vodInfo);
+                    String workKey = WorkKey.of(vodInfo.name, sourceKey, vodInfo.id);
+                    AppGraph.get().favorites().remove(workKey);
                     Toast.makeText(DetailActivity.this, getString(R.string.det_fav_del), Toast.LENGTH_SHORT).show();
                     tvCollect.setText(getString(R.string.det_fav_unstar));
                 }
@@ -629,6 +632,10 @@ public class DetailActivity extends BaseActivity {
                         }
                     }
 
+                    final String currentWorkKey = WorkKey.of(mVideo.name, sourceKey, vodId);
+                    boolean isWorkFav = AppGraph.get().favorites().isFavorite(currentWorkKey);
+                    tvCollect.setText(getString(isWorkFav ? R.string.det_fav_star : R.string.det_fav_unstar));
+
                     if (vodInfo.seriesMap != null && vodInfo.seriesMap.size() > 0) {
                         mEmptyPlayList.setVisibility(View.GONE);
 
@@ -639,7 +646,11 @@ public class DetailActivity extends BaseActivity {
                                 && !dynamicRoutes.isEmpty();
                         routeSwitchInFlight = false;
 
-                        VodInfo vodInfoRecord = RoomDataManger.getVodInfo(sourceKey, vodId);
+                        VodInfo vodInfoRecord = AppGraph.get().watchHistory().findByWorkKey(currentWorkKey);
+                        boolean sameRouteRecord = vodInfoRecord != null
+                                && TextUtils.equals(vodInfoRecord.sourceKey, sourceKey)
+                                && TextUtils.equals(vodInfoRecord.id, vodId);
+                        int crossRouteResumeIndex = -1;
                         if (isSameTitleRouteSwitch) {
                             vodInfo.playIndex = 0;
                             vodInfo.playGroup = 0;
@@ -647,7 +658,7 @@ public class DetailActivity extends BaseActivity {
                             vodInfo.playFlag = null;
                             vodInfo.playerCfg = vodInfoRecord == null ? "" : vodInfoRecord.playerCfg;
                             vodInfo.reverseSort = false;
-                        } else if (vodInfoRecord != null) {
+                        } else if (sameRouteRecord) {
                             vodInfo.playIndex = Math.max(vodInfoRecord.playIndex, 0);
                             vodInfo.playGroup = Math.max(vodInfoRecord.playGroup, 0);
                             GroupIndex = vodInfo.playGroup;
@@ -656,6 +667,14 @@ public class DetailActivity extends BaseActivity {
                             vodInfo.playFlag = vodInfoRecord.playFlag;
                             vodInfo.playerCfg = vodInfoRecord.playerCfg;
                             vodInfo.reverseSort = vodInfoRecord.reverseSort;
+                        } else if (vodInfoRecord != null) {
+                            vodInfo.playIndex = 0;
+                            vodInfo.playGroup = 0;
+                            vodInfo.playGroupCount = 0;
+                            vodInfo.playFlag = null;
+                            vodInfo.playerCfg = vodInfoRecord.playerCfg;
+                            vodInfo.reverseSort = false;
+                            crossRouteResumeIndex = Math.max(0, vodInfoRecord.getplayIndex());
                         } else {
                             vodInfo.playIndex = 0;
                             vodInfo.playGroup = 0;
@@ -672,15 +691,22 @@ public class DetailActivity extends BaseActivity {
                             vodInfo.playFlag = (String) vodInfo.seriesMap.keySet().toArray()[0];
                         }
 
-                        if (isSameTitleRouteSwitch && pendingResumeEpisodeIndex >= 0) {
+                        int desiredEpisodeIndex = isSameTitleRouteSwitch ? pendingResumeEpisodeIndex : crossRouteResumeIndex;
+                        if (desiredEpisodeIndex >= 0) {
                             List<VodInfo.VodSeries> currentSeries = vodInfo.seriesMap.get(vodInfo.playFlag);
                             if (currentSeries != null && !currentSeries.isEmpty()) {
-                                int clamped = Math.max(0, Math.min(pendingResumeEpisodeIndex, currentSeries.size() - 1));
+                                int clamped = Math.max(0, Math.min(desiredEpisodeIndex, currentSeries.size() - 1));
                                 vodInfo.playGroup = 0;
                                 vodInfo.playGroupCount = 0;
                                 vodInfo.playIndex = clamped;
                             }
-                            pendingResumeEpisodeIndex = -1;
+                            if (isSameTitleRouteSwitch) {
+                                pendingResumeEpisodeIndex = -1;
+                            }
+                        }
+                        if (isSameTitleRouteSwitch) {
+                            AppGraph.get().watchHistory().updatePreferredRouteAsync(
+                                    currentWorkKey, sourceKey, vodId, vodInfo.playFlag, vodInfo.getplayIndex());
                         }
 
                         int flagScrollTo = 0;
@@ -806,6 +832,10 @@ public class DetailActivity extends BaseActivity {
                 prevList.get(vodInfo.getplayIndex()).selected = false;
             }
             vodInfo.playFlag = clicked.name;
+            String currentWorkKey = WorkKey.of(vodInfo.name, sourceKey, vodInfo.id);
+            AppGraph.get().watchHistory().updatePreferredRouteAsync(
+                    currentWorkKey, sourceKey, vodInfo.id, vodInfo.playFlag, vodInfo.getplayIndex());
+            insertVod(firstsourceKey, vodInfo);
             refreshList();
             if (showPreview) {
                 jumpToPlay(true);
@@ -1102,7 +1132,7 @@ public class DetailActivity extends BaseActivity {
             showLoading();
             sourceViewModel.getDetail(sourceKey, vodId);
 
-            boolean isVodCollect = RoomDataManger.isVodCollect(sourceKey, vodId);
+            boolean isVodCollect = AppGraph.get().favorites().isFavoriteBySource(sourceKey, vodId);
             if (isVodCollect) {
                 tvCollect.setText(getString(R.string.det_fav_star));
             } else {
@@ -1218,10 +1248,10 @@ public class DetailActivity extends BaseActivity {
         } catch (Throwable th) {
             vodInfo.playNote = "";
         }
-        final VodInfo snapshot = RoomDataManger.snapshotVodInfo(vodInfo);
+        final VodInfo snapshot = WatchHistoryRepository.snapshotVodInfo(vodInfo);
         if (historyRepository == null) {
             historyRepository = new HistoryRepository<>(AppExecutors.newSingle("detail-history"),
-                    value -> RoomDataManger.insertVodRecord(value.sourceKey, value.vodInfo));
+                    value -> AppGraph.get().watchHistory().recordWatchSync(value.sourceKey, value.vodInfo));
         }
         // The writer is long-lived, but every submission owns the source selected for that click.
         historyRepository.submit(new HistorySnapshot(sourceKey, snapshot), (sequence, errorClass) -> {

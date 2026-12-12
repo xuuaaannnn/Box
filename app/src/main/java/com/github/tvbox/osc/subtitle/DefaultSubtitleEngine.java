@@ -8,7 +8,7 @@ import android.text.TextUtils;
 import android.util.Log;
 
 import com.github.tvbox.osc.base.App;
-import com.github.tvbox.osc.cache.CacheManager;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.core.playback.SubtitleCacheWriter;
 import com.github.tvbox.osc.core.playback.SubtitleLoadGuard;
 import com.github.tvbox.osc.player.EXOmPlayer;
@@ -116,7 +116,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
                     } else if (token.cacheKey() != null) {
                         try {
                             loadGuard.publishIfActive(token, () ->
-                                    CacheManager.save(MD5.string2MD5(token.cacheKey()), token.path()));
+                                    AppGraph.get().watchHistory().saveSubtitlePath(token.cacheKey(), token.path()));
                         } catch (java.io.IOException error) {
                             Log.e(TAG, "subtitle cache reference failed: " + error.getClass().getSimpleName());
                         }
@@ -142,7 +142,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
                     loadGuard.publisher(token));
             if (published && token.cacheKey() != null) {
                 loadGuard.publishIfActive(token, () ->
-                        CacheManager.save(MD5.string2MD5(token.cacheKey()), target.getAbsolutePath()));
+                        AppGraph.get().watchHistory().saveSubtitlePath(token.cacheKey(), target.getAbsolutePath()));
             }
         } catch (java.io.IOException error) {
             Log.e(TAG, "subtitle cache write failed: " + error.getClass().getSimpleName());

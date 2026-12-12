@@ -36,9 +36,7 @@ import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.bean.AbsXml;
 import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.SourceBean;
-import com.github.tvbox.osc.cache.SearchHistory;
 import com.github.tvbox.osc.core.search.SearchSuggestCache;
-import com.github.tvbox.osc.data.SearchPresenter;
 import com.github.tvbox.osc.event.InputMsgEvent;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
@@ -107,7 +105,6 @@ public class SearchActivity extends BaseActivity {
     private LinearLayout llWord;
 
     private ImageView clearHistory;
-    private SearchPresenter searchPresenter;
 
     public String keyword;
 
@@ -336,7 +333,7 @@ public class SearchActivity extends BaseActivity {
             }
         });
         clearHistory.setOnClickListener(v -> {
-            searchPresenter.clearSearchHistory();
+            AppGraph.get().searchHistory().clearAll();
             initSearchHistory();
         });
 
@@ -375,19 +372,12 @@ public class SearchActivity extends BaseActivity {
     }
 
     private void refreshSearchHistory(String keyword2) {
-        if (!this.searchPresenter.keywordsExist(keyword2)) {
-            this.searchPresenter.addKeyWordsTodb(keyword2);
-            initSearchHistory();
-        }
+        AppGraph.get().searchHistory().record(keyword2);
+        initSearchHistory();
     }
 
     private void initSearchHistory() {
-        ArrayList<SearchHistory> searchHistory = this.searchPresenter.getSearchHistory();
-        List<String> historyList = new ArrayList<>();
-        for (SearchHistory history : searchHistory) {
-            historyList.add(history.searchKeyWords);
-        }
-        Collections.reverse(historyList);
+        List<String> historyList = AppGraph.get().searchHistory().listRecent();
         recentHistoryWords = new ArrayList<>(historyList);
         tv_history.setViews(historyList, new FlowLayout.OnItemClickListener() {
             public void onItemClick(String content) {
@@ -400,7 +390,6 @@ public class SearchActivity extends BaseActivity {
 
     private void initViewModel() {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
-        searchPresenter = new SearchPresenter();
     }
 
     /**

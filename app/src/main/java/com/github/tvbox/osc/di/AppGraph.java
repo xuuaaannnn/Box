@@ -5,6 +5,10 @@ import android.content.Context;
 
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.core.config.SettingsStore;
+import com.github.tvbox.osc.storage.BoxDatabaseManager;
+import com.github.tvbox.osc.storage.FavoriteRepository;
+import com.github.tvbox.osc.storage.SearchHistoryRepository;
+import com.github.tvbox.osc.storage.WatchHistoryRepository;
 import com.google.gson.Gson;
 
 /**
@@ -20,11 +24,19 @@ public final class AppGraph {
     private final Gson gson;
     private final SettingsStore settings;
     private final String defaultApiUrl;
+    private final BoxDatabaseManager databaseManager;
+    private final WatchHistoryRepository watchHistory;
+    private final FavoriteRepository favorites;
+    private final SearchHistoryRepository searchHistory;
 
     private AppGraph(Application app) {
         this.app = app;
         this.gson = new Gson();
         this.settings = new SettingsStore(new SharedPrefsKeyValueStore(app), gson);
+        this.databaseManager = new BoxDatabaseManager(app);
+        this.watchHistory = new WatchHistoryRepository(databaseManager, settings);
+        this.favorites = new FavoriteRepository(databaseManager);
+        this.searchHistory = new SearchHistoryRepository(databaseManager);
         String resApi = "";
         try {
             resApi = app.getString(R.string.app_source);
@@ -85,5 +97,21 @@ public final class AppGraph {
 
     public String effectiveApiUrl() {
         return settings.source().effectiveApiUrl(defaultApiUrl);
+    }
+
+    public BoxDatabaseManager databaseManager() {
+        return databaseManager;
+    }
+
+    public WatchHistoryRepository watchHistory() {
+        return watchHistory;
+    }
+
+    public FavoriteRepository favorites() {
+        return favorites;
+    }
+
+    public SearchHistoryRepository searchHistory() {
+        return searchHistory;
     }
 }

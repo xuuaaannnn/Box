@@ -36,9 +36,9 @@ public class DetailActivityHistoryContractTest {
             assertEquals(Arrays.asList("source-A", "source-B"), written);
 
             String source = read("src/main/java/com/github/tvbox/osc/ui/activity/DetailActivity.java");
-            assertTrue(source.contains("value -> RoomDataManger.insertVodRecord(value.sourceKey, value.vodInfo)"));
+            assertTrue(source.contains("value -> AppGraph.get().watchHistory().recordWatchSync(value.sourceKey, value.vodInfo)"));
             assertTrue(source.contains("new HistorySnapshot(sourceKey, snapshot)"));
-            assertFalse(source.contains("RoomDataManger.insertVodRecord(sourceKey, value)"));
+            assertFalse(source.contains("RoomDataManger"));
         } finally {
             repository.close();
             executor.shutdownNow();

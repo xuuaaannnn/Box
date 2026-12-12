@@ -17,7 +17,7 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.bean.SubtitleBean;
 import com.github.tvbox.osc.bean.VodInfo;
-import com.github.tvbox.osc.cache.CacheManager;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.player.EXOmPlayer;
 import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.player.TrackInfo;
@@ -175,8 +175,8 @@ public final class TrackAndSubtitleCoordinator {
         controller.mSubtitleView.setPlaybackGeneration(host.activeSessionId());
         controller.mSubtitleView.setPlaySubtitleCacheKey(subtitleCacheKey);
 
-        Object cachedObj = subtitleCacheKey == null ? null : CacheManager.getCache(MD5.string2MD5(subtitleCacheKey));
-        String subtitlePathCache = cachedObj instanceof String ? (String) cachedObj : null;
+        String subtitlePathCache = subtitleCacheKey == null ? null
+                : AppGraph.get().watchHistory().getSubtitlePath(subtitleCacheKey);
         if (subtitlePathCache != null && !subtitlePathCache.isEmpty()) {
             controller.mSubtitleView.setSubtitlePath(subtitlePathCache);
             return;

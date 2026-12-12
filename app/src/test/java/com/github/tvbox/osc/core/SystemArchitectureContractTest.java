@@ -129,14 +129,21 @@ public class SystemArchitectureContractTest {
     }
 
     @Test
-    public void javaSerializationIsReplacedAndDoubanUsesSwrCache() throws Exception {
-        String cacheMgr = read("src/main/java/com/github/tvbox/osc/cache/CacheManager.java");
+    public void greenfieldStorageReplacesLegacyCacheAndDoubanUsesSwrCache() throws Exception {
+        String db = read("src/main/java/com/github/tvbox/osc/storage/db/BoxDatabase.java");
+        String progressEntity = read("src/main/java/com/github/tvbox/osc/storage/db/EpisodeProgressEntity.java");
+        String historyRepo = read("src/main/java/com/github/tvbox/osc/storage/WatchHistoryRepository.java");
         String detail = read("src/main/java/com/github/tvbox/osc/ui/activity/DetailActivity.java");
         String doubanVm = read("src/main/java/com/github/tvbox/osc/viewmodel/DoubanHomeViewModel.java");
 
-        assertTrue(cacheMgr.contains("CacheValueCodec.encode("));
-        assertTrue(cacheMgr.contains("CacheValueCodec.decode("));
-        assertFalse(cacheMgr.contains("ObjectOutputStream"));
+        assertTrue(db.contains("version = 1"));
+        assertTrue(progressEntity.contains("onDelete = ForeignKey.CASCADE"));
+        assertTrue(historyRepo.contains("RouteProgressResolver.resolve("));
+        assertFalse(historyRepo.contains("ObjectOutputStream"));
+        assertFalse(historyRepo.contains("import com.github.tvbox.osc.api.ApiConfig"));
+        assertFalse("Legacy CacheManager must stay removed",
+                new File("app/src/main/java/com/github/tvbox/osc/cache/CacheManager.java").exists()
+                        || new File("src/main/java/com/github/tvbox/osc/cache/CacheManager.java").exists());
         assertTrue(detail.contains("vodInfo.copy()"));
         assertFalse(detail.contains("new ObjectOutputStream"));
         assertTrue(doubanVm.contains("DoubanSwrCache"));

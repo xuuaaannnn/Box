@@ -23,8 +23,9 @@ import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.bean.VodInfo;
-import com.github.tvbox.osc.cache.CacheManager;
 import com.github.tvbox.osc.core.config.PlaybackConfig;
+import com.github.tvbox.osc.core.history.EpisodeKey;
+import com.github.tvbox.osc.core.history.WorkKey;
 import com.github.tvbox.osc.core.playback.PlaybackGeneration;
 import com.github.tvbox.osc.core.playback.VodEpisodeNavigator;
 import com.github.tvbox.osc.core.player.PlaybackOrigin;
@@ -36,7 +37,6 @@ import com.github.tvbox.osc.player.controller.VodController;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.server.RemoteServer;
 import com.github.tvbox.osc.util.M3U8;
-import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.github.tvbox.osc.util.PlaybackWatchdog;
@@ -362,11 +362,16 @@ public final class VodPlaybackEngine {
             PlaybackTrace.event(playSessionId, "RELEASE", "reason=replay");
             videoView.release();
         }
-        subtitleCacheKey = vodInfo.sourceKey + "-" + vodInfo.id + "-" + vodInfo.playFlag + "-" + idx + "-" + vs.name + "-subt";
-        progressKey = vodInfo.sourceKey + vodInfo.id + vodInfo.playFlag + idx;
+        String effectiveSource = (vodInfo.sourceKey != null && !vodInfo.sourceKey.isEmpty())
+                ? vodInfo.sourceKey : sourceKey;
+        String workKey = WorkKey.of(vodInfo.name, effectiveSource, vodInfo.id);
+        EpisodeKey epKey = new EpisodeKey(workKey, effectiveSource, vodInfo.id, vodInfo.playFlag, idx);
+        String encodedKey = epKey.encode();
+        subtitleCacheKey = encodedKey;
+        progressKey = encodedKey;
         if (reset) {
-            CacheManager.delete(MD5.string2MD5(progressKey), 0);
-            CacheManager.delete(MD5.string2MD5(subtitleCacheKey), "");
+            AppGraph.get().watchHistory().clearEpisodeProgress(epKey);
+            AppGraph.get().watchHistory().clearSubtitlePath(encodedKey);
         }
 
         PlaybackTrace.event(playSessionId, "SOURCE_PLAY_START", "url=" + PlaybackTrace.type(vs.url));
@@ -488,7 +493,10 @@ public final class VodPlaybackEngine {
                 String preProgressKey = progressKey;
                 VodPlaybackEngine.this.playNext(rmProgress);
                 if (rmProgress && preProgressKey != null) {
-                    CacheManager.delete(MD5.string2MD5(preProgressKey), 0);
+                    EpisodeKey preKey = EpisodeKey.decode(preProgressKey);
+                    if (preKey != null) {
+                        AppGraph.get().watchHistory().clearEpisodeProgress(preKey);
+                    }
                 }
             }
 
@@ -676,7 +684,10 @@ public final class VodPlaybackEngine {
     private void recoverPlayback(String reason, long position, int playState, long tcpSpeed) {
         if (TextUtils.isEmpty(videoURL) || videoView == null || !host.isHostAlive()) return;
         if (position > 0 && !TextUtils.isEmpty(progressKey)) {
-            CacheManager.save(MD5.string2MD5(progressKey), position);
+            EpisodeKey key = EpisodeKey.decode(progressKey);
+            if (key != null) {
+                AppGraph.get().watchHistory().saveEpisodeProgress(key, position, videoDuration);
+            }
         }
         PlaybackTrace.event(playSessionId, "RECOVER_PLAYBACK",
                 "reason=" + reason + " state=" + playState + " position=" + position + " speed=" + tcpSpeed);

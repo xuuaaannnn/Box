@@ -10,7 +10,6 @@ import androidx.multidex.MultiDexApplication;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.callback.EmptyCallback;
 import com.github.tvbox.osc.callback.LoadingCallback;
-import com.github.tvbox.osc.data.AppDataManager;
 import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.util.FileUtils;
@@ -52,8 +51,6 @@ public class App extends MultiDexApplication {
         XXPermissions.setCheckMode(false);
         // 初始化Web服务器
         ControlManager.init(this);
-        //初始化数据库
-        AppDataManager.init();
         LoadSir.beginBuilder()
                 .addCallback(new EmptyCallback())
                 .addCallback(new LoadingCallback())

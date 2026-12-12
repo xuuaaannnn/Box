@@ -14,8 +14,7 @@ import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseLazyFragment;
 import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.VodInfo;
-import com.github.tvbox.osc.cache.RoomDataManger;
-import com.github.tvbox.osc.core.search.TitleNormalizer;
+import com.github.tvbox.osc.core.history.WorkKey;
 import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
@@ -42,9 +41,7 @@ import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 
 import me.jessyan.autosize.utils.AutoSizeUtils;
 
@@ -126,7 +123,7 @@ public class UserFragment extends BaseLazyFragment {
             if (info == null) return;
             if (continueWatchingAdapter.isDeleteMode()) {
                 continueWatchingAdapter.remove(position);
-                RoomDataManger.deleteVodRecord(info.sourceKey, info);
+                AppGraph.get().watchHistory().deleteWork(WorkKey.of(info.name, info.sourceKey, info.id));
                 Toast.makeText(mContext, getString(R.string.hm_hist_del), Toast.LENGTH_SHORT).show();
                 if (continueWatchingAdapter.getData().isEmpty()) {
                     continueWatchingAdapter.setDeleteMode(false);
@@ -294,8 +291,7 @@ public class UserFragment extends BaseLazyFragment {
 
     public void refreshContinueWatching() {
         if (llContinueSection == null || continueWatchingAdapter == null) return;
-        List<VodInfo> rawRecords = RoomDataManger.getAllVodRecord(30);
-        List<VodInfo> records = deduplicateHistory(rawRecords, 15);
+        List<VodInfo> records = AppGraph.get().watchHistory().listRecent(15);
         boolean hasHistory = !records.isEmpty();
         if (hasHistory) {
             continueWatchingAdapter.setNewData(records);
@@ -316,22 +312,6 @@ public class UserFragment extends BaseLazyFragment {
         }
         updateContinueHint();
         primeInitialSpotlight(false);
-    }
-
-    private static List<VodInfo> deduplicateHistory(List<VodInfo> raw, int limit) {
-        List<VodInfo> out = new ArrayList<>();
-        if (raw == null || raw.isEmpty()) return out;
-        Set<String> seen = new LinkedHashSet<>();
-        for (VodInfo info : raw) {
-            if (info == null) continue;
-            String norm = TitleNormalizer.normalize(info.name);
-            String key = norm.isEmpty() ? (info.sourceKey + ":" + info.id) : norm;
-            if (seen.add(key)) {
-                out.add(info);
-                if (out.size() >= limit) break;
-            }
-        }
-        return out;
     }
 
     public boolean exitDeleteMode() {

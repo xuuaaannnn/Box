@@ -73,8 +73,12 @@ public final class SourceHealthManager {
     }
 
     public static double score(String sourceKey) {
+        return score(sourceKey, null);
+    }
+
+    public static double score(String sourceKey, String workId) {
         ensureLoaded();
-        return STORE.score(sourceKey, null, System.currentTimeMillis());
+        return STORE.score(sourceKey, workId, System.currentTimeMillis());
     }
 
     public static void flushNowAsync() {

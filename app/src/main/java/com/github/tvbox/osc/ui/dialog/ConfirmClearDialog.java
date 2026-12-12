@@ -7,7 +7,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.github.tvbox.osc.R;
-import com.github.tvbox.osc.cache.RoomDataManger;
+import com.github.tvbox.osc.di.AppGraph;
 
 import org.jetbrains.annotations.NotNull;
 
@@ -25,9 +25,9 @@ public class ConfirmClearDialog extends BaseDialog {
 
         tvYes.setOnClickListener(v -> {
             if ("Collect".equals(type)) {
-                RoomDataManger.deleteVodCollectAll();
+                AppGraph.get().favorites().clearAll();
             } else if ("History".equals(type)) {
-                RoomDataManger.deleteVodRecordAll();
+                AppGraph.get().watchHistory().clearAll();
             }
             if (onCleared != null) {
                 onCleared.run();

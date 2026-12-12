@@ -12,7 +12,6 @@ import androidx.annotation.NonNull;
 
 import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.github.tvbox.osc.R;
-import com.github.tvbox.osc.data.AppDataManager;
 import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.ui.adapter.BackupAdapter;
@@ -128,7 +127,7 @@ public class BackupDialog extends BaseDialog {
             File backup = new File(root + "/tvbox_backup/" + dir);
             if (backup.exists()) {
                 File db = new File(backup, "sqlite");
-                if (AppDataManager.restore(db)) {
+                if (AppGraph.get().databaseManager().restoreFrom(db)) {
                     byte[] data = FileUtils.readSimple(new File(backup, "settings.json"));
                     if (data != null && AppGraph.get().settings().importJson(new String(data, StandardCharsets.UTF_8))) {
                         Toast.makeText(getContext(), getContext().getString(R.string.set_rest_ok), Toast.LENGTH_SHORT).show();
@@ -167,7 +166,7 @@ public class BackupDialog extends BaseDialog {
             File backup = new File(file, f.format(now));
             backup.mkdirs();
             File db = new File(backup, "sqlite");
-            if (AppDataManager.backup(db)) {
+            if (AppGraph.get().databaseManager().backupTo(db)) {
                 String settingsJson = AppGraph.get().settings().exportJson();
                 if (!FileUtils.writeSimple(settingsJson.getBytes(StandardCharsets.UTF_8), new File(backup, "settings.json"))) {
                     backup.delete();

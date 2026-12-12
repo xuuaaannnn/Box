@@ -9,14 +9,12 @@ import android.widget.TextView;
 import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.chad.library.adapter.base.BaseViewHolder;
 import com.github.tvbox.osc.R;
-import com.github.tvbox.osc.api.ApiConfig;
-import com.github.tvbox.osc.bean.SourceBean;
-import com.github.tvbox.osc.cache.VodCollect;
+import com.github.tvbox.osc.storage.db.FavoriteEntity;
 import com.github.tvbox.osc.util.ImgUtil;
 
 import java.util.ArrayList;
 
-public class CollectAdapter extends BaseQuickAdapter<VodCollect, BaseViewHolder> {
+public class CollectAdapter extends BaseQuickAdapter<FavoriteEntity, BaseViewHolder> {
     private boolean deleteMode = false;
 
     public CollectAdapter() {
@@ -35,15 +33,14 @@ public class CollectAdapter extends BaseQuickAdapter<VodCollect, BaseViewHolder>
     }
 
     @Override
-    protected void convert(BaseViewHolder helper, VodCollect item) {
+    protected void convert(BaseViewHolder helper, FavoriteEntity item) {
         FrameLayout tvDel = helper.getView(R.id.delFrameLayout);
         tvDel.setVisibility(deleteMode ? View.VISIBLE : View.GONE);
 
-//        helper.setVisible(R.id.tvYear, false);
         helper.setVisible(R.id.tvLang, false);
         helper.setVisible(R.id.tvArea, false);
         helper.setVisible(R.id.tvNote, false);
-        helper.setText(R.id.tvName, item.name);
+        helper.setText(R.id.tvName, item.title);
         TextView tvYear = helper.getView(R.id.tvYear);
         tvYear.setVisibility(View.GONE);
         ImageView ivThumb = helper.getView(R.id.ivThumb);
