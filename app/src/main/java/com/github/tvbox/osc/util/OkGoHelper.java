@@ -15,7 +15,6 @@ import okhttp3.Dns;
 import okhttp3.OkHttpClient;
 import okhttp3.dnsoverhttps.DnsOverHttps;
 import okhttp3.internal.Version;
-import xyz.doikki.videoplayer.exo.ExoMediaSourceHelper;
 
 /**
  * Thin static compatibility facade over {@link HttpClientFactory} for legacy callers and
@@ -71,7 +70,6 @@ public class OkGoHelper {
         dnsOverHttps = http.dnsOverHttps();
         HttpHeaders.setUserAgent(Version.userAgent());
         OkGo.getInstance().setOkHttpClient(http.defaultClient());
-        ExoMediaSourceHelper.getInstance(App.getInstance()).setOkClient(http.playbackClient());
     }
 
     public static OkHttpClient.Builder newSharedBuilder() {

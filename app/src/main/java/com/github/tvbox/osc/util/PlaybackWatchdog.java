@@ -4,11 +4,10 @@ import android.os.Handler;
 import android.os.SystemClock;
 
 import com.github.tvbox.osc.player.MyVideoView;
+import com.github.tvbox.osc.player.core.PlaybackState;
 import com.github.tvbox.osc.event.PlaybackFirstFrameEvent;
 
 import org.greenrobot.eventbus.EventBus;
-
-import xyz.doikki.videoplayer.player.VideoView;
 
 public final class PlaybackWatchdog {
     private static final long FIRST_FRAME_TIMEOUT_MS = 15000;
@@ -105,24 +104,24 @@ public final class PlaybackWatchdog {
 
     public void onPlayStateChanged(int playState) {
         if (!active) return;
-        if (playState == VideoView.STATE_BUFFERING) {
+        if (playState == PlaybackState.STATE_BUFFERING) {
             beginBufferingWindow();
             return;
         }
-        if (playState == VideoView.STATE_PLAYING) {
+        if (playState == PlaybackState.STATE_PLAYING) {
             endBufferingWindow("playing");
             PlaybackTrace.event(sessionId, "WATCHDOG_LIVENESS", "state=playing");
             touchProgress();
             return;
         }
-        if (playState == VideoView.STATE_BUFFERED) {
+        if (playState == PlaybackState.STATE_BUFFERED) {
             endBufferingWindow("buffered");
             touchProgress();
             return;
         }
-        if (playState == VideoView.STATE_ERROR
-                || playState == VideoView.STATE_IDLE
-                || playState == VideoView.STATE_PLAYBACK_COMPLETED) {
+        if (playState == PlaybackState.STATE_ERROR
+                || playState == PlaybackState.STATE_IDLE
+                || playState == PlaybackState.STATE_PLAYBACK_COMPLETED) {
             stop("state-" + playState);
         }
     }
@@ -133,14 +132,14 @@ public final class PlaybackWatchdog {
         if (player == null) return;
 
         int state = player.getCurrentPlayState();
-        if (state == VideoView.STATE_PLAYING || player.getCurrentPosition() > 0) {
+        if (state == PlaybackState.STATE_PLAYING || player.getCurrentPosition() > 0) {
             // Position/play state proves liveness only; only native rendering-info can complete first frame.
             PlaybackTrace.event(sessionId, "WATCHDOG_LIVENESS", "state=" + state + " position=" + player.getCurrentPosition());
             touchProgress();
         }
-        if (state == VideoView.STATE_ERROR
-                || state == VideoView.STATE_IDLE
-                || state == VideoView.STATE_PLAYBACK_COMPLETED) {
+        if (state == PlaybackState.STATE_ERROR
+                || state == PlaybackState.STATE_IDLE
+                || state == PlaybackState.STATE_PLAYBACK_COMPLETED) {
             stop("state-" + state);
             return;
         }
@@ -159,7 +158,7 @@ public final class PlaybackWatchdog {
             touchProgress(position);
         }
 
-        boolean waitingForData = state == VideoView.STATE_BUFFERING || player.getTcpSpeed() > 0;
+        boolean waitingForData = state == PlaybackState.STATE_BUFFERING || player.getTcpSpeed() > 0;
         long stalledFor = SystemClock.elapsedRealtime() - lastProgressAt;
         if ((firstFrameSeen || audioPlaybackStarted) && waitingForData && stalledFor >= STALL_TIMEOUT_MS) {
             recover("position-stalled", state, player.getTcpSpeed());

@@ -6,11 +6,12 @@ import android.util.AttributeSet;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import xyz.doikki.videoplayer.player.AbstractPlayer;
-import xyz.doikki.videoplayer.player.VideoView;
+import com.github.tvbox.osc.player.host.PlaybackHostView;
 
-public class MyVideoView extends VideoView {
-
+/**
+ * XML-inflatable video container view backed directly by {@link PlaybackHostView}.
+ */
+public class MyVideoView extends PlaybackHostView {
     public MyVideoView(@NonNull Context context) {
         super(context, null);
     }
@@ -21,13 +22,5 @@ public class MyVideoView extends VideoView {
 
     public MyVideoView(@NonNull Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-    }
-
-    public AbstractPlayer getMediaPlayer() {
-        return mMediaPlayer;
-    }
-
-    public int[] getVideoSize() {
-        return mVideoSize;
     }
 }

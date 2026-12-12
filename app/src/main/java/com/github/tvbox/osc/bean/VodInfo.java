@@ -147,6 +147,7 @@ public class VodInfo implements Serializable {
         public transient String remoteSourceKey;
         public transient String remoteVodId;
         public transient String routeNote;
+        public transient String qualityBadge;
 
         public VodSeriesFlag() {
 
@@ -214,6 +215,7 @@ public class VodInfo implements Serializable {
                 copied.remoteSourceKey = flag.remoteSourceKey;
                 copied.remoteVodId = flag.remoteVodId;
                 copied.routeNote = flag.routeNote;
+                copied.qualityBadge = flag.qualityBadge;
                 out.seriesFlags.add(copied);
             }
         }

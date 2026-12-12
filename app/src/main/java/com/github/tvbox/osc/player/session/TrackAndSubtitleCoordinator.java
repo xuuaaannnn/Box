@@ -8,49 +8,27 @@ import android.text.TextUtils;
 import android.view.View;
 import android.widget.Toast;
 
-import androidx.annotation.NonNull;
-import androidx.media3.common.Player;
-import androidx.media3.common.text.Cue;
-import androidx.recyclerview.widget.DiffUtil;
-
 import com.github.tvbox.osc.R;
-import com.github.tvbox.osc.base.App;
-import com.github.tvbox.osc.bean.SubtitleBean;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.di.AppGraph;
-import com.github.tvbox.osc.player.EXOmPlayer;
 import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.player.TrackInfo;
 import com.github.tvbox.osc.player.TrackInfoBean;
 import com.github.tvbox.osc.player.controller.VodController;
+import com.github.tvbox.osc.player.core.MediaPlayerAdapter;
 import com.github.tvbox.osc.subtitle.model.Subtitle;
-import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
-import com.github.tvbox.osc.ui.dialog.SearchSubtitleDialog;
-import com.github.tvbox.osc.ui.dialog.SelectDialog;
-import com.github.tvbox.osc.ui.dialog.SubtitleDialog;
-import com.github.tvbox.osc.util.AppExecutors;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.LOG;
-import com.github.tvbox.osc.util.MD5;
-import com.github.tvbox.osc.util.PlaybackTrace;
-import com.github.tvbox.osc.util.StringUtils;
 import com.github.tvbox.osc.util.SubtitleHelper;
-import com.obsez.android.lib.filechooser.ChooserDialog;
 
-import org.jetbrains.annotations.NotNull;
 import org.json.JSONObject;
 
-import java.io.File;
 import java.net.URLEncoder;
 import java.util.List;
 
-import xyz.doikki.videoplayer.player.AbstractPlayer;
-import xyz.doikki.videoplayer.player.AndroidMediaPlayer;
-
 /**
- * Unified subtitle, audio-track, and danmaku coordinator shared by PlayActivity and PlayFragment.
- * Owns DanmakuView/DanmakuContext lifecycle, single-thread danmaku parser execution,
- * internal/external subtitle binding, subtitle/audio track dialogs, and safe track-switch resume.
+ * Engine-agnostic coordinator for audio tracks, internal/external subtitles, and subtitle sizing.
+ * Zero direct dependency on Media3 internals, Doikki, or concrete {@code ui.dialog.*} classes.
  */
 public final class TrackAndSubtitleCoordinator {
     public interface Host {
@@ -59,17 +37,16 @@ public final class TrackAndSubtitleCoordinator {
         MyVideoView videoView();
         VodController controller();
         VodInfo vodInfo();
+        PlaybackUiPort uiPort();
         String activeSessionId();
         boolean isHostAlive();
         boolean isInPictureInPictureMode();
     }
 
-    private final String ownerTag;
     private final Host host;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public TrackAndSubtitleCoordinator(String ownerTag, Host host) {
-        this.ownerTag = ownerTag;
+    public TrackAndSubtitleCoordinator(String tagPrefix, Host host) {
         this.host = host;
     }
 
@@ -83,7 +60,7 @@ public final class TrackAndSubtitleCoordinator {
     public void setSubtitle(String path) {
         VodController controller = host.controller();
         if (controller == null || controller.mSubtitleView == null) return;
-        if (path != null && path.length() > 0) {
+        if (path != null && !path.isEmpty()) {
             controller.mSubtitleView.setVisibility(View.GONE);
             controller.mSubtitleView.setSubtitlePath(path);
             controller.mSubtitleView.setVisibility(View.VISIBLE);
@@ -97,9 +74,7 @@ public final class TrackAndSubtitleCoordinator {
         }
     }
 
-    /**
-     * Extracts external subtitle URL from play result JSON (supporting both legacy `subt` and `subs[]`).
-     */
+    /** Extracts external subtitle URL from play result JSON (supporting both `subt` and `subs[]`). */
     public static String extractSubtitleUrl(JSONObject info) {
         if (info == null) return "";
         String playSubtitle = info.optString("subt", "");
@@ -113,20 +88,11 @@ public final class TrackAndSubtitleCoordinator {
                         String name = obj.optString("name", "字幕");
                         String ext = ".srt";
                         switch (format) {
-                            case "text/x-ssa":
-                                ext = ".ass";
-                                break;
-                            case "text/vtt":
-                                ext = ".vtt";
-                                break;
-                            case "application/x-subrip":
-                                ext = ".srt";
-                                break;
-                            case "text/lrc":
-                                ext = ".lrc";
-                                break;
-                            default:
-                                break;
+                            case "text/x-ssa": ext = ".ass"; break;
+                            case "text/vtt": ext = ".vtt"; break;
+                            case "application/x-subrip": ext = ".srt"; break;
+                            case "text/lrc": ext = ".lrc"; break;
+                            default: break;
                         }
                         String filename = name + (name.toLowerCase().endsWith(ext) ? "" : ext);
                         url += "#" + URLEncoder.encode(filename);
@@ -134,7 +100,7 @@ public final class TrackAndSubtitleCoordinator {
                     playSubtitle = url;
                 }
             } catch (Throwable ignored) {
-                // Optional subtitle metadata is best-effort; preserve fallback empty string.
+                // Optional subtitle metadata is best-effort.
             }
         }
         return playSubtitle;
@@ -144,30 +110,19 @@ public final class TrackAndSubtitleCoordinator {
         MyVideoView videoView = host.videoView();
         VodController controller = host.controller();
         if (videoView == null || controller == null || controller.mSubtitleView == null) return;
-        AbstractPlayer mediaPlayer = videoView.getMediaPlayer();
+        MediaPlayerAdapter mediaPlayer = videoView.getMediaPlayer();
 
-        if (mediaPlayer instanceof EXOmPlayer) {
-            EXOmPlayer exoPlayer = (EXOmPlayer) mediaPlayer;
-            TrackInfo trackInfo = exoPlayer.getTrackInfo();
-            if (trackInfo != null && trackInfo.getSubtitle().size() > 0) {
+        if (mediaPlayer != null) {
+            TrackInfo trackInfo = mediaPlayer.getTrackInfo();
+            if (trackInfo != null && !trackInfo.getSubtitle().isEmpty()) {
                 controller.mSubtitleView.hasInternal = true;
             }
-            exoPlayer.setOnTimedTextListener(new Player.Listener() {
-                @Override
-                public void onCues(@NonNull List<Cue> cues) {
-                    if (cues.size() > 0) {
-                        CharSequence ss = cues.get(0).text;
-                        if (ss != null && controller.mSubtitleView.isInternal) {
-                            Subtitle subtitle = new Subtitle();
-                            subtitle.content = ss.toString();
-                            controller.mSubtitleView.onSubtitleChanged(subtitle);
-                        }
-                    } else {
-                        Subtitle subtitle = new Subtitle();
-                        subtitle.content = "";
-                        controller.mSubtitleView.onSubtitleChanged(subtitle);
-                    }
-                }
+            mediaPlayer.setSubtitleCueListener(cueText -> {
+                if (controller.mSubtitleView == null) return;
+                if (!controller.mSubtitleView.isInternal) return;
+                Subtitle subtitle = new Subtitle();
+                subtitle.content = cueText == null ? "" : cueText;
+                controller.mSubtitleView.onSubtitleChanged(subtitle);
             });
         }
 
@@ -181,7 +136,7 @@ public final class TrackAndSubtitleCoordinator {
             controller.mSubtitleView.setSubtitlePath(subtitlePathCache);
             return;
         }
-        if (playSubtitle != null && playSubtitle.length() > 0) {
+        if (playSubtitle != null && !playSubtitle.isEmpty()) {
             controller.mSubtitleView.setSubtitlePath(playSubtitle);
             return;
         }
@@ -193,82 +148,26 @@ public final class TrackAndSubtitleCoordinator {
     public void openSubtitleDialog() {
         Activity activity = host.activity();
         VodController controller = host.controller();
-        if (activity == null || controller == null || controller.mSubtitleView == null) return;
-
-        SubtitleDialog subtitleDialog = new SubtitleDialog(activity);
-        subtitleDialog.setSubtitleViewListener(new SubtitleDialog.SubtitleViewListener() {
-            @Override
-            public void setTextSize(int size) {
-                controller.mSubtitleView.setTextSize(size);
+        PlaybackUiPort uiPort = host.uiPort();
+        if (activity == null || controller == null || controller.mSubtitleView == null || uiPort == null) {
+            return;
+        }
+        String searchWord = "";
+        VodInfo vod = host.vodInfo();
+        if (vod != null) {
+            if (vod.playFlag != null && (vod.playFlag.contains("Ali") || vod.playFlag.contains("parse"))) {
+                searchWord = vod.playNote;
+            } else {
+                searchWord = vod.name;
             }
-
-            @Override
-            public void setSubtitleDelay(int milliseconds) {
-                controller.mSubtitleView.setSubtitleDelay(milliseconds);
-            }
-
-            @Override
-            public void selectInternalSubtitle() {
-                openInternalSubtitlePicker();
-            }
-
-            @Override
-            public void setTextStyle(int style) {
-                setSubtitleViewTextStyle(style);
-            }
+        }
+        uiPort.showSubtitleDialog(activity, searchWord, new PlaybackUiPort.SubtitleActions() {
+            @Override public void setTextSize(int size) { controller.mSubtitleView.setTextSize(size); }
+            @Override public void setSubtitleDelay(int ms) { controller.mSubtitleView.setSubtitleDelay(ms); }
+            @Override public void selectInternalSubtitle() { openInternalSubtitlePicker(); }
+            @Override public void setTextStyle(int style) { setSubtitleViewTextStyle(style); }
+            @Override public void onSubtitlePathSelected(String urlOrPath) { setSubtitle(urlOrPath); }
         });
-        subtitleDialog.setSearchSubtitleListener(new SubtitleDialog.SearchSubtitleListener() {
-            @Override
-            public void openSearchSubtitleDialog() {
-                Activity hostActivity = host.activity();
-                if (hostActivity == null) return;
-                SearchSubtitleDialog searchSubtitleDialog = new SearchSubtitleDialog(hostActivity);
-                searchSubtitleDialog.setSubtitleLoader(new SearchSubtitleDialog.SubtitleLoader() {
-                    @Override
-                    public void loadSubtitle(SubtitleBean subtitle) {
-                        if (!host.isHostAlive()) return;
-                        Activity currentActivity = host.activity();
-                        if (currentActivity == null) return;
-                        currentActivity.runOnUiThread(() -> {
-                            if (!host.isHostAlive()) return;
-                            String zimuUrl = subtitle.getUrl();
-                            LOG.i("Remote SubtitleBean Url: " + zimuUrl);
-                            setSubtitle(zimuUrl);
-                            searchSubtitleDialog.dismiss();
-                        });
-                    }
-                });
-                VodInfo vod = host.vodInfo();
-                if (vod != null) {
-                    if (vod.playFlag != null && (vod.playFlag.contains("Ali") || vod.playFlag.contains("parse"))) {
-                        searchSubtitleDialog.setSearchWord(vod.playNote);
-                    } else {
-                        searchSubtitleDialog.setSearchWord(vod.name);
-                    }
-                }
-                searchSubtitleDialog.show();
-            }
-        });
-        subtitleDialog.setLocalFileChooserListener(new SubtitleDialog.LocalFileChooserListener() {
-            @Override
-            public void openLocalFileChooserDialog() {
-                Activity hostActivity = host.activity();
-                if (hostActivity == null) return;
-                new ChooserDialog(hostActivity)
-                        .withFilter(false, false, "srt", "ass", "ssa")
-                        .withStartFile("/storage/emulated/0/Download")
-                        .withChosenListener(new ChooserDialog.Result() {
-                            @Override
-                            public void onChoosePath(String path, File pathFile) {
-                                LOG.i("Local SubtitleBean Path: " + path);
-                                setSubtitle(path);
-                            }
-                        })
-                        .build()
-                        .show();
-            }
-        });
-        subtitleDialog.show();
     }
 
     public void openInternalSubtitlePicker() {
@@ -276,120 +175,71 @@ public final class TrackAndSubtitleCoordinator {
         Context ctx = host.context();
         MyVideoView videoView = host.videoView();
         VodController controller = host.controller();
-        if (activity == null || ctx == null || videoView == null || controller == null) return;
-
-        AbstractPlayer mediaPlayer = videoView.getMediaPlayer();
-        TrackInfo trackInfo = null;
-        if (mediaPlayer instanceof EXOmPlayer) {
-            trackInfo = ((EXOmPlayer) mediaPlayer).getTrackInfo();
+        PlaybackUiPort uiPort = host.uiPort();
+        if (activity == null || ctx == null || videoView == null || controller == null || uiPort == null) {
+            return;
         }
-        if (trackInfo == null) {
+        MediaPlayerAdapter mediaPlayer = videoView.getMediaPlayer();
+        TrackInfo trackInfo = mediaPlayer == null ? null : mediaPlayer.getTrackInfo();
+        if (trackInfo == null || trackInfo.getSubtitle().isEmpty()) {
             Toast.makeText(ctx, ctx.getString(R.string.vod_sub_na), Toast.LENGTH_SHORT).show();
             return;
         }
-        List<TrackInfoBean> bean = trackInfo.getSubtitle();
-        if (bean.size() < 1) {
-            Toast.makeText(ctx, ctx.getString(R.string.vod_sub_na), Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        SelectDialog<TrackInfoBean> dialog = new SelectDialog<>(activity);
-        dialog.setTip(ctx.getString(R.string.vod_sub_sel));
-        dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<TrackInfoBean>() {
-            @Override
-            public void click(TrackInfoBean value, int pos) {
-                controller.mSubtitleView.setVisibility(View.VISIBLE);
-                try {
-                    for (TrackInfoBean subtitle : bean) {
-                        subtitle.selected = subtitle.trackId == value.trackId;
-                    }
-                    mediaPlayer.pause();
-                    final long progress = mediaPlayer.getCurrentPosition();
-
-                    if (mediaPlayer instanceof EXOmPlayer) {
+        final List<TrackInfoBean> tracks = trackInfo.getSubtitle();
+        uiPort.showTrackPickerDialog(activity, ctx.getString(R.string.vod_sub_sel), tracks,
+                trackInfo.getSubtitleSelected(false), value -> {
+                    controller.mSubtitleView.setVisibility(View.VISIBLE);
+                    try {
+                        for (TrackInfoBean subtitle : tracks) {
+                            subtitle.selected = subtitle.trackId == value.trackId;
+                        }
+                        mediaPlayer.pause();
+                        long progress = mediaPlayer.getCurrentPosition();
                         controller.mSubtitleView.destroy();
                         controller.mSubtitleView.clearSubtitleCache();
                         controller.mSubtitleView.isInternal = true;
-                        ((EXOmPlayer) mediaPlayer).selectExoTrack(value);
+                        mediaPlayer.selectTrack(value);
                         scheduleTrackResume(mediaPlayer, progress);
+                    } catch (Exception e) {
+                        LOG.e("切换内置字幕出错");
                     }
-                    dialog.dismiss();
-                } catch (Exception e) {
-                    LOG.e("切换内置字幕出错");
-                }
-            }
-
-            @Override
-            public String getDisplay(TrackInfoBean val) {
-                return val.name + (StringUtils.isEmpty(val.language) ? "" : " " + val.language);
-            }
-        }, TRACK_DIFF_CALLBACK, bean, trackInfo.getSubtitleSelected(false));
-        dialog.show();
+                });
     }
 
     public void openAudioTrackPicker() {
         Activity activity = host.activity();
         Context ctx = host.context();
         MyVideoView videoView = host.videoView();
-        if (activity == null || ctx == null || videoView == null) return;
-
-        AbstractPlayer mediaPlayer = videoView.getMediaPlayer();
-        TrackInfo trackInfo = null;
-        if (mediaPlayer instanceof EXOmPlayer) {
-            trackInfo = ((EXOmPlayer) mediaPlayer).getTrackInfo();
-        }
-        if (mediaPlayer instanceof AndroidMediaPlayer) {
-            trackInfo = ((AndroidMediaPlayer) mediaPlayer).getTrackInfo();
-        }
-        if (trackInfo == null) {
+        PlaybackUiPort uiPort = host.uiPort();
+        if (activity == null || ctx == null || videoView == null || uiPort == null) return;
+        MediaPlayerAdapter mediaPlayer = videoView.getMediaPlayer();
+        TrackInfo trackInfo = mediaPlayer == null ? null : mediaPlayer.getTrackInfo();
+        if (trackInfo == null || trackInfo.getAudio().isEmpty()) {
             Toast.makeText(ctx, ctx.getString(R.string.vod_no_audio), Toast.LENGTH_SHORT).show();
             return;
         }
-        List<TrackInfoBean> bean = trackInfo.getAudio();
-        if (bean.size() < 1) {
-            Toast.makeText(ctx, ctx.getString(R.string.vod_no_audio), Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        SelectDialog<TrackInfoBean> dialog = new SelectDialog<>(activity);
-        dialog.setTip(ctx.getString(R.string.vod_audio));
-        dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<TrackInfoBean>() {
-            @Override
-            public void click(TrackInfoBean value, int pos) {
-                try {
-                    for (TrackInfoBean audio : bean) {
-                        audio.selected = audio.trackId == value.trackId;
+        final List<TrackInfoBean> tracks = trackInfo.getAudio();
+        uiPort.showTrackPickerDialog(activity, ctx.getString(R.string.vod_audio), tracks,
+                trackInfo.getAudioSelected(false), value -> {
+                    try {
+                        for (TrackInfoBean audio : tracks) {
+                            audio.selected = audio.trackId == value.trackId;
+                        }
+                        mediaPlayer.pause();
+                        long progress = mediaPlayer.getCurrentPosition();
+                        mediaPlayer.selectTrack(value);
+                        scheduleTrackResume(mediaPlayer, progress);
+                    } catch (Exception e) {
+                        LOG.e("切换音轨出错");
                     }
-                    mediaPlayer.pause();
-                    final long progress = mediaPlayer.getCurrentPosition();
-                    if (mediaPlayer instanceof EXOmPlayer) {
-                        ((EXOmPlayer) mediaPlayer).selectExoTrack(value);
-                    } else if (mediaPlayer instanceof AndroidMediaPlayer) {
-                        ((AndroidMediaPlayer) mediaPlayer).setTrack(value.trackId);
-                    }
-                    scheduleTrackResume(mediaPlayer, progress);
-                    dialog.dismiss();
-                } catch (Exception e) {
-                    LOG.e("切换音轨出错");
-                }
-            }
-
-            @Override
-            public String getDisplay(TrackInfoBean val) {
-                String name = val.name.replace("AUDIO,", "");
-                name = name.replace("N/A,", "");
-                name = name.replace(" ", "");
-                return name + (StringUtils.isEmpty(val.language) ? "" : " " + val.language);
-            }
-        }, TRACK_DIFF_CALLBACK, bean, trackInfo.getAudioSelected(false));
-        dialog.show();
+                });
     }
 
     public void shutdown() {
         mainHandler.removeCallbacksAndMessages(null);
     }
 
-    private void scheduleTrackResume(final AbstractPlayer mediaPlayer, final long progress) {
+    private void scheduleTrackResume(final MediaPlayerAdapter mediaPlayer, final long progress) {
         mainHandler.postDelayed(() -> {
             if (!host.isHostAlive()) return;
             try {
@@ -400,23 +250,8 @@ public final class TrackAndSubtitleCoordinator {
                     controller.startProgress();
                 }
             } catch (Throwable ignored) {
-                // Player may have been released while track switch was settling.
+                // Player may have been released while track switch settled.
             }
         }, 800);
     }
-
-    private static final DiffUtil.ItemCallback<TrackInfoBean> TRACK_DIFF_CALLBACK =
-            new DiffUtil.ItemCallback<TrackInfoBean>() {
-                @Override
-                public boolean areItemsTheSame(@NonNull @NotNull TrackInfoBean oldItem,
-                                               @NonNull @NotNull TrackInfoBean newItem) {
-                    return oldItem.trackId == newItem.trackId;
-                }
-
-                @Override
-                public boolean areContentsTheSame(@NonNull @NotNull TrackInfoBean oldItem,
-                                                  @NonNull @NotNull TrackInfoBean newItem) {
-                    return oldItem.trackId == newItem.trackId;
-                }
-            };
 }

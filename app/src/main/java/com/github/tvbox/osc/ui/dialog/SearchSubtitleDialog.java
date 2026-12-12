@@ -207,7 +207,11 @@ public class SearchSubtitleDialog extends BaseDialog {
     }
 
     private void loadSubtitle(SubtitleBean subtitle) {
-        subtitleViewModel.getSubtitleUrl(subtitle, mSubtitleLoader);
+        subtitleViewModel.getSubtitleUrl(subtitle, loaded -> {
+            if (mSubtitleLoader != null) {
+                mSubtitleLoader.loadSubtitle(loaded);
+            }
+        });
     }
 
     public void setSubtitleLoader(SubtitleLoader subtitleLoader) {

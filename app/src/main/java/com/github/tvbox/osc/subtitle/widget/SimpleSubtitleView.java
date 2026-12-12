@@ -14,6 +14,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import com.github.tvbox.osc.di.AppGraph;
+import com.github.tvbox.osc.player.core.MediaPlayerAdapter;
 import com.github.tvbox.osc.subtitle.DefaultSubtitleEngine;
 import com.github.tvbox.osc.subtitle.SubtitleEngine;
 import com.github.tvbox.osc.subtitle.model.Subtitle;
@@ -24,8 +25,6 @@ import com.github.tvbox.osc.util.StringUtils;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
-
-import xyz.doikki.videoplayer.player.AbstractPlayer;
 
 /**
  * @author AveryZhong.
@@ -159,7 +158,7 @@ public class SimpleSubtitleView extends TextView
     }
 
     @Override
-    public void bindToMediaPlayer(AbstractPlayer mediaPlayer) {
+    public void bindToMediaPlayer(MediaPlayerAdapter mediaPlayer) {
         mSubtitleEngine.bindToMediaPlayer(mediaPlayer);
     }
 

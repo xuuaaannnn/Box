@@ -11,7 +11,7 @@ import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.core.playback.SubtitleCacheWriter;
 import com.github.tvbox.osc.core.playback.SubtitleLoadGuard;
-import com.github.tvbox.osc.player.EXOmPlayer;
+import com.github.tvbox.osc.player.core.MediaPlayerAdapter;
 import com.github.tvbox.osc.subtitle.model.Subtitle;
 import com.github.tvbox.osc.subtitle.model.Time;
 import com.github.tvbox.osc.util.AppExecutors;
@@ -25,7 +25,6 @@ import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 
-import xyz.doikki.videoplayer.player.AbstractPlayer;
 import static com.lzy.okgo.utils.HttpUtils.runOnUiThread;
 
 /**
@@ -44,7 +43,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
     @Nullable
     private List<Subtitle> mSubtitles;
     private volatile UIRenderTask mUIRenderTask;
-    private AbstractPlayer mMediaPlayer;
+    private MediaPlayerAdapter mMediaPlayer;
     private OnSubtitlePreparedListener mOnSubtitlePreparedListener;
     private OnSubtitleChangeListener mOnSubtitleChangeListener;
     private final SubtitleLoadGuard loadGuard = new SubtitleLoadGuard();
@@ -59,7 +58,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
     }
 
     @Override
-    public void bindToMediaPlayer(AbstractPlayer mediaPlayer) {
+    public void bindToMediaPlayer(MediaPlayerAdapter mediaPlayer) {
         mMediaPlayer = mediaPlayer;
     }
 
@@ -260,7 +259,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
             @Override
             public boolean handleMessage(final Message msg) {
                 try {
-                	if (mMediaPlayer != null && mMediaPlayer instanceof EXOmPlayer) {
+                	if (mMediaPlayer != null && mMediaPlayer.requiresMainThreadPositionQuery()) {
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {

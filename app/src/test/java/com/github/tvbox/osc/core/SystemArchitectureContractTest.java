@@ -114,8 +114,11 @@ public class SystemArchitectureContractTest {
         String detail = read("src/main/java/com/github/tvbox/osc/ui/activity/DetailActivity.java");
         String controller = read("src/main/java/com/github/tvbox/osc/util/SearchSessionController.java");
 
+        String routeDiscovery = read("src/main/java/com/github/tvbox/osc/source/RouteDiscoveryService.java");
         assertTrue(search.contains("new SearchSessionController("));
-        assertTrue(detail.contains("new SearchSessionController("));
+        assertTrue(detail.contains("new RouteDiscoveryService()"));
+        assertTrue(routeDiscovery.contains("new SearchSessionController("));
+        assertTrue(routeDiscovery.contains("RouteRanker.rank("));
         assertTrue(detail.contains("EpisodeGroupPartitioner.partition("));
         assertTrue(controller.contains("new EarlyReturnSearchCoordinator("));
         assertTrue(controller.contains("SourceHealthManager::score"));

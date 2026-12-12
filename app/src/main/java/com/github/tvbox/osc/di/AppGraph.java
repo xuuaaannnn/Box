@@ -6,9 +6,13 @@ import android.content.Context;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.core.config.SettingsStore;
 import com.github.tvbox.osc.network.HttpClientFactory;
+import com.github.tvbox.osc.player.core.MediaPlayerFactory;
+import com.github.tvbox.osc.player.media3.Media3PlayerAdapter;
+import com.github.tvbox.osc.player.system.SystemMediaPlayerAdapter;
 import com.github.tvbox.osc.source.CatalogRepository;
 import com.github.tvbox.osc.source.SuggestService;
 import com.github.tvbox.osc.storage.BoxDatabaseManager;
+import com.github.tvbox.osc.util.PlayerHelper;
 import com.github.tvbox.osc.storage.FavoriteRepository;
 import com.github.tvbox.osc.storage.SearchHistoryRepository;
 import com.github.tvbox.osc.storage.WatchHistoryRepository;
@@ -34,6 +38,7 @@ public final class AppGraph {
     private final HttpClientFactory http;
     private final CatalogRepository catalog;
     private final SuggestService suggest;
+    private final MediaPlayerFactory playerFactory;
 
     private AppGraph(Application app) {
         this.app = app;
@@ -46,6 +51,10 @@ public final class AppGraph {
         this.http = new HttpClientFactory(app, settings);
         this.catalog = new CatalogRepository(http, gson);
         this.suggest = new SuggestService(http);
+        java.util.Map<Integer, MediaPlayerFactory.Provider> engines = new java.util.LinkedHashMap<>();
+        engines.put(PlayerHelper.PLAYER_EXO, ctx -> new Media3PlayerAdapter(ctx, http, settings));
+        engines.put(PlayerHelper.PLAYER_SYSTEM, SystemMediaPlayerAdapter::new);
+        this.playerFactory = new MediaPlayerFactory(PlayerHelper.PLAYER_EXO, engines);
         String resApi = "";
         try {
             resApi = app.getString(R.string.app_source);
@@ -134,5 +143,9 @@ public final class AppGraph {
 
     public SuggestService suggest() {
         return suggest;
+    }
+
+    public MediaPlayerFactory playerFactory() {
+        return playerFactory;
     }
 }

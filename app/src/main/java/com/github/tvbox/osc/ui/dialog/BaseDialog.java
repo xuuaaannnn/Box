@@ -10,8 +10,7 @@ import android.view.WindowManager;
 import androidx.annotation.NonNull;
 
 import com.github.tvbox.osc.R;
-
-import xyz.doikki.videoplayer.util.CutoutUtil;
+import com.github.tvbox.osc.player.host.PlaybackFormatUtil;
 
 public class BaseDialog extends Dialog {
     public BaseDialog(@NonNull Context context) {
@@ -24,7 +23,7 @@ public class BaseDialog extends Dialog {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        CutoutUtil.adaptCutoutAboveAndroidP(this, true);//设置刘海
+        PlaybackFormatUtil.adaptCutoutAboveAndroidP(this, true);
         super.onCreate(savedInstanceState);
     }
 

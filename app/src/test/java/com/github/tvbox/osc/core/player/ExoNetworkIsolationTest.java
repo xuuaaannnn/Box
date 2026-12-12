@@ -135,14 +135,14 @@ public class ExoNetworkIsolationTest {
     }
 
     @Test public void media3AdapterHasNoMutableSharedFactoryOrReflection() throws Exception {
-        java.io.File file = new java.io.File("src/main/java/xyz/doikki/videoplayer/exo/ExoMediaSourceHelper.java");
+        java.io.File file = new java.io.File("src/main/java/com/github/tvbox/osc/player/media3/Media3SourceBuilder.java");
         if (!file.isFile()) file = new java.io.File("app", file.getPath());
         String source = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
         assertFalse(source.contains("mHttpDataSourceFactory"));
         assertFalse(source.contains("java.lang.reflect"));
         assertFalse(source.contains("setSocksProxy"));
         assertFalse(source.contains("clearSocksProxy"));
-        assertTrue(source.contains("new ExoNetworkSnapshot(mUserAgent, headers)"));
-        assertTrue(source.contains("new DefaultDataSource.Factory(mAppContext, httpFactory)"));
+        assertTrue(source.contains("new ExoNetworkSnapshot(defaultUserAgent, headers)"));
+        assertTrue(source.contains("new DefaultDataSource.Factory(appContext, httpFactory)"));
     }
 }

@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModel;
 
 import com.github.tvbox.osc.bean.SubtitleBean;
 import com.github.tvbox.osc.bean.SubtitleData;
-import com.github.tvbox.osc.ui.dialog.SearchSubtitleDialog;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.lzy.okgo.OkGo;
@@ -32,6 +31,9 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 public class SubtitleViewModel extends ViewModel {
+    public interface SubtitleUrlCallback {
+        void onSubtitleUrlReady(SubtitleBean subtitle);
+    }
 
     public MutableLiveData<SubtitleData> searchResult;
 
@@ -47,8 +49,8 @@ public class SubtitleViewModel extends ViewModel {
         getSearchResultSubtitleUrlsFromAssrt(subtitle);
     }
 
-    public void getSubtitleUrl(SubtitleBean subtitle, SearchSubtitleDialog.SubtitleLoader subtitleLoader) {
-        getSubtitleUrlFromAssrt(subtitle, subtitleLoader);
+    public void getSubtitleUrl(SubtitleBean subtitle, SubtitleUrlCallback callback) {
+        getSubtitleUrlFromAssrt(subtitle, callback);
     }
 
     private void setSearchListData(List<SubtitleBean> data, boolean isNew, boolean isZip) {
@@ -197,7 +199,7 @@ public class SubtitleViewModel extends ViewModel {
         }
     }
 
-    private void getSubtitleUrlFromAssrt(SubtitleBean subtitle, SearchSubtitleDialog.SubtitleLoader subtitleLoader) {
+    private void getSubtitleUrlFromAssrt(SubtitleBean subtitle, SubtitleUrlCallback callback) {
         String ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.54 Safari/537.36";
         Request request = new Request.Builder()
                 .url(subtitle.getUrl())
@@ -222,7 +224,9 @@ public class SubtitleViewModel extends ViewModel {
             @Override
             public void onResponse(Call call, Response response) throws IOException {
                 subtitle.setUrl(response.header("location"));
-                subtitleLoader.loadSubtitle(subtitle);
+                if (callback != null) {
+                    callback.onSubtitleUrlReady(subtitle);
+                }
             }
         });
     }

@@ -14,6 +14,9 @@ import com.github.tvbox.osc.core.playback.PlaybackGeneration;
 import com.github.tvbox.osc.core.playback.PlaybackSessionState;
 import com.github.tvbox.osc.core.playback.PreparedPlaylist;
 import com.github.tvbox.osc.player.MyVideoView;
+import com.github.tvbox.osc.player.core.MediaPlayerAdapter;
+import com.github.tvbox.osc.player.core.PlaybackState;
+import com.github.tvbox.osc.player.core.ProgressStore;
 import com.github.tvbox.osc.player.thirdparty.Kodi;
 import com.github.tvbox.osc.player.thirdparty.MXPlayer;
 import com.github.tvbox.osc.player.thirdparty.ReexPlayer;
@@ -37,11 +40,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import xyz.doikki.videoplayer.exo.ExoMediaPlayer;
-import xyz.doikki.videoplayer.player.AbstractPlayer;
-import xyz.doikki.videoplayer.player.BaseVideoView;
-import xyz.doikki.videoplayer.player.ProgressManager;
-
 /**
  * Unified playback session coordinator shared by PlayActivity and PlayFragment.
  * Eliminates duplicated M3U8 fetch/purify/proxy preparation, external player dispatch,
@@ -52,6 +50,7 @@ public final class PlaybackSessionCoordinator {
     public interface Host {
         Context context();
         Activity activity();
+        PlaybackUiPort uiPort();
         VodInfo vodInfo();
         String sourceKey();
         JSONObject playerConfig();
@@ -113,7 +112,9 @@ public final class PlaybackSessionCoordinator {
 
     public void openEpisodePicker() {
         VodInfo vod = host.vodInfo();
-        PlaybackAssistant.showEpisodeDialog(host.context(), vod, absoluteIndex -> {
+        PlaybackUiPort uiPort = host.uiPort();
+        if (uiPort == null) return;
+        uiPort.showEpisodeDialog(host.context(), vod, absoluteIndex -> {
             state.onManualEpisodeOrLineChange();
             PlaybackAssistant.applyEpisodeIndex(vod, absoluteIndex);
             host.onPlayEpisodeOrLineChanged();
@@ -122,7 +123,9 @@ public final class PlaybackSessionCoordinator {
 
     public void openPlayLinePicker() {
         VodInfo vod = host.vodInfo();
-        PlaybackAssistant.showPlayLineDialog(host.context(), vod, (newPlayFlag, matchedIndex) -> {
+        PlaybackUiPort uiPort = host.uiPort();
+        if (uiPort == null) return;
+        uiPort.showPlayLineDialog(host.context(), vod, (newPlayFlag, matchedIndex) -> {
             state.onManualEpisodeOrLineChange();
             vod.playFlag = newPlayFlag;
             PlaybackAssistant.applyEpisodeIndex(vod, matchedIndex);
@@ -130,8 +133,8 @@ public final class PlaybackSessionCoordinator {
         });
     }
 
-    public ProgressManager createProgressManager() {
-        return new ProgressManager() {
+    public ProgressStore createProgressStore() {
+        return new ProgressStore() {
             @Override
             public void saveProgress(String encodedKey, long progress) {
                 if (host.videoDuration() == 0) return;
@@ -189,22 +192,16 @@ public final class PlaybackSessionCoordinator {
         boolean paused = false;
         boolean buffering = false;
         if (videoView != null) {
-            AbstractPlayer mediaPlayer = videoView.getMediaPlayer();
-            if (mediaPlayer instanceof ExoMediaPlayer) {
-                bufferedPositionMs = ((ExoMediaPlayer) mediaPlayer).getBufferedPositionMs();
-            } else if (durationMs > 0) {
-                int pct = videoView.getBufferedPercentage();
-                if (pct > 0) {
-                    bufferedPositionMs = (long) (durationMs * (Math.min(100, pct) / 100.0d));
-                } else {
-                    // Non-Exo kernels that omit buffer percentage still get 20s frozen-playhead stall detection
-                    // without false-firing low-buffer slope failover.
+            MediaPlayerAdapter mediaPlayer = videoView.getMediaPlayer();
+            if (mediaPlayer != null) {
+                bufferedPositionMs = mediaPlayer.getBufferedPositionMs();
+                if (bufferedPositionMs < 0L && durationMs > 0) {
                     bufferedPositionMs = positionMs + 60_000L;
                 }
             }
             int playState = videoView.getCurrentPlayState();
-            paused = playState == BaseVideoView.STATE_PAUSED;
-            buffering = playState == BaseVideoView.STATE_BUFFERING;
+            paused = playState == PlaybackState.STATE_PAUSED;
+            buffering = playState == PlaybackState.STATE_BUFFERING;
         }
         onProgressTick(positionMs, durationMs, bufferedPositionMs, paused, buffering);
     }

@@ -39,6 +39,7 @@ import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
+import com.github.tvbox.osc.base.PipSingleTaskActivity;
 import com.github.tvbox.osc.bean.AbsXml;
 import com.github.tvbox.osc.bean.Movie;
 import com.github.tvbox.osc.bean.SourceBean;
@@ -46,6 +47,8 @@ import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.bean.VodSeriesGroup;
 import com.github.tvbox.osc.core.history.HistoryRepository;
 import com.github.tvbox.osc.core.history.WorkKey;
+import com.github.tvbox.osc.player.controller.FullscreenToggleHost;
+import com.github.tvbox.osc.source.RouteDiscoveryService;
 import com.github.tvbox.osc.storage.WatchHistoryRepository;
 import com.github.tvbox.osc.core.search.TitleNormalizer;
 import com.github.tvbox.osc.core.vod.EpisodeGroupPartitioner;
@@ -96,7 +99,7 @@ import java.util.regex.Pattern;
  * @date :2020/12/22
  * @description:
  */
-public class DetailActivity extends BaseActivity {
+public class DetailActivity extends BaseActivity implements PipSingleTaskActivity, FullscreenToggleHost {
     private LinearLayout llLayout;
     private FragmentContainerView llPlayerFragmentContainer;
     private View llPlayerFragmentContainerBlock;
@@ -141,19 +144,7 @@ public class DetailActivity extends BaseActivity {
     private HashMap<String, String> mCheckSources = null;
     private V7GridLayoutManager mGridViewLayoutMgr = null;
     private String preFlag = "";
-    private final SearchSessionController quickSearchController = new SearchSessionController("detail-search", "route_probe", false);
-    private static final int MAX_DYNAMIC_ROUTES = 12;
-    private static final int MAX_ROUTE_PROBE_SOURCES = 24;
-    private static final Pattern PROBE_QUERY_SUFFIX = Pattern.compile(
-            "(?:\\s*[\\(\\（\\[]?\\s*(?:国语版?|粤语版?|英语版?|日语版?|韩语版?|台语版?|未删减版?|完整版|加长版|蓝光版?|高清版?|抢先版|中字|双语|HD|TC|TS|CAM|4K|1080P|720P)\\s*[\\)\\）\\]]?)+$",
-            Pattern.CASE_INSENSITIVE);
-    private final List<VodInfo.VodSeriesFlag> dynamicRoutes = new ArrayList<>();
-    private final Set<String> discoveredSourceKeys = new HashSet<>();
-    private String activeRouteTitleNorm = "";
-    private int pendingResumeEpisodeIndex = -1;
-    private int pendingRouteIndex = -1;
-    private boolean routeSwitchInFlight = false;
-    private Runnable routeDiscoveryDelayRunnable;
+    private final RouteDiscoveryService routeDiscovery = new RouteDiscoveryService();
     private SeriesGroupAdapter seriesGroupAdapter;
     private List<List<VodInfo.VodSeries>> uu;
     private int GroupCount;
@@ -639,12 +630,8 @@ public class DetailActivity extends BaseActivity {
                     if (vodInfo.seriesMap != null && vodInfo.seriesMap.size() > 0) {
                         mEmptyPlayList.setVisibility(View.GONE);
 
-                        String titleNorm = normalizeForRouteMatch(mVideo.name);
-                        boolean isSameTitleRouteSwitch = routeSwitchInFlight
-                                && !activeRouteTitleNorm.isEmpty()
-                                && activeRouteTitleNorm.equals(titleNorm)
-                                && !dynamicRoutes.isEmpty();
-                        routeSwitchInFlight = false;
+                        boolean isSameTitleRouteSwitch = routeDiscovery.isSameWorkSwitch(mVideo.name, sourceKey, vodId);
+                        int pendingResumeEp = isSameTitleRouteSwitch ? routeDiscovery.consumePendingResumeEpisodeIndex() : -1;
 
                         VodInfo vodInfoRecord = AppGraph.get().watchHistory().findByWorkKey(currentWorkKey);
                         boolean sameRouteRecord = vodInfoRecord != null
@@ -691,7 +678,7 @@ public class DetailActivity extends BaseActivity {
                             vodInfo.playFlag = (String) vodInfo.seriesMap.keySet().toArray()[0];
                         }
 
-                        int desiredEpisodeIndex = isSameTitleRouteSwitch ? pendingResumeEpisodeIndex : crossRouteResumeIndex;
+                        int desiredEpisodeIndex = isSameTitleRouteSwitch ? pendingResumeEp : crossRouteResumeIndex;
                         if (desiredEpisodeIndex >= 0) {
                             List<VodInfo.VodSeries> currentSeries = vodInfo.seriesMap.get(vodInfo.playFlag);
                             if (currentSeries != null && !currentSeries.isEmpty()) {
@@ -700,64 +687,15 @@ public class DetailActivity extends BaseActivity {
                                 vodInfo.playGroupCount = 0;
                                 vodInfo.playIndex = clamped;
                             }
-                            if (isSameTitleRouteSwitch) {
-                                pendingResumeEpisodeIndex = -1;
-                            }
                         }
                         if (isSameTitleRouteSwitch) {
                             AppGraph.get().watchHistory().updatePreferredRouteAsync(
                                     currentWorkKey, sourceKey, vodId, vodInfo.playFlag, vodInfo.getplayIndex());
                         }
 
-                        int flagScrollTo = 0;
-                        if (isSameTitleRouteSwitch) {
-                            int targetIdx = pendingRouteIndex;
-                            pendingRouteIndex = -1;
-                            if (targetIdx < 0 || targetIdx >= dynamicRoutes.size()) {
-                                for (int j = 0; j < dynamicRoutes.size(); j++) {
-                                    if (TextUtils.equals(dynamicRoutes.get(j).remoteSourceKey, sourceKey)) {
-                                        targetIdx = j;
-                                        break;
-                                    }
-                                }
-                            }
-                            for (int j = 0; j < dynamicRoutes.size(); j++) {
-                                VodInfo.VodSeriesFlag route = dynamicRoutes.get(j);
-                                boolean isSelected = (j == targetIdx);
-                                route.selected = isSelected;
-                                if (isSelected) {
-                                    route.name = vodInfo.playFlag;
-                                    route.remoteSourceKey = sourceKey;
-                                    route.remoteVodId = vodId;
-                                    flagScrollTo = j;
-                                }
-                            }
-                            seriesFlagAdapter.setNewData(new ArrayList<>(dynamicRoutes));
-                            mGridViewFlag.scrollToPosition(flagScrollTo);
-                        } else {
-                            activeRouteTitleNorm = titleNorm;
-                            pendingResumeEpisodeIndex = -1;
-                            pendingRouteIndex = -1;
-                            dynamicRoutes.clear();
-                            discoveredSourceKeys.clear();
-                            if (!TextUtils.isEmpty(sourceKey)) {
-                                discoveredSourceKeys.add(sourceKey);
-                            }
-                            for (int j = 0; j < vodInfo.seriesFlags.size(); j++) {
-                                VodInfo.VodSeriesFlag flag = vodInfo.seriesFlags.get(j);
-                                flag.remoteSourceKey = sourceKey;
-                                flag.remoteVodId = vodId;
-                                if (flag.name.equals(vodInfo.playFlag)) {
-                                    flagScrollTo = j;
-                                    flag.selected = true;
-                                } else {
-                                    flag.selected = false;
-                                }
-                                dynamicRoutes.add(flag);
-                            }
-                            seriesFlagAdapter.setNewData(new ArrayList<>(dynamicRoutes));
-                            mGridViewFlag.scrollToPosition(flagScrollTo);
-                        }
+                        int flagScrollTo = routeDiscovery.applyLoadedWork(vodInfo, sourceKey, vodId, isSameTitleRouteSwitch);
+                        seriesFlagAdapter.setNewData(new ArrayList<>(routeDiscovery.routes()));
+                        mGridViewFlag.scrollToPosition(flagScrollTo);
 
                         refreshList();
                         tvPlay.setVisibility(View.VISIBLE);
@@ -772,10 +710,19 @@ public class DetailActivity extends BaseActivity {
                         }
 
                         if (!isSameTitleRouteSwitch) {
-                            scheduleDynamicRouteDiscovery();
+                            routeDiscovery.scheduleDiscovery(
+                                    mVideo.name, sourceKey, vodId, showPreview,
+                                    (key, query, reqId) -> sourceViewModel.probeRoutes(key, query, reqId),
+                                    (rankedRoutes, selectedIdx) -> {
+                                        if (isFinishing() || isDestroyed()) return;
+                                        seriesFlagAdapter.setNewData(rankedRoutes);
+                                        if (!fullWindows) {
+                                            updatePlaylistSectionVisibility();
+                                        }
+                                    });
                         }
                     } else {
-                        routeSwitchInFlight = false;
+                        routeDiscovery.clearSwitchState();
                         mGridViewFlag.setVisibility(View.GONE);
                         mSeriesGroupView.setVisibility(View.GONE);
                         mGridView.setVisibility(View.GONE);
@@ -819,14 +766,8 @@ public class DetailActivity extends BaseActivity {
             if (TextUtils.equals(vodInfo.playFlag, clicked.name)) {
                 return;
             }
-            for (int i = 0; i < dynamicRoutes.size(); i++) {
-                VodInfo.VodSeriesFlag f = dynamicRoutes.get(i);
-                boolean sel = (i == position);
-                if (f.selected != sel) {
-                    f.selected = sel;
-                    seriesFlagAdapter.notifyItemChanged(i);
-                }
-            }
+            routeDiscovery.selectLocalRoute(position);
+            seriesFlagAdapter.notifyDataSetChanged();
             List<VodInfo.VodSeries> prevList = vodInfo.seriesMap.get(vodInfo.playFlag);
             if (prevList != null && vodInfo.getplayIndex() >= 0 && vodInfo.getplayIndex() < prevList.size()) {
                 prevList.get(vodInfo.getplayIndex()).selected = false;
@@ -841,163 +782,25 @@ public class DetailActivity extends BaseActivity {
                 jumpToPlay(true);
             }
         } else if (clicked.isRemoteRoute()) {
-            pendingResumeEpisodeIndex = Math.max(0, vodInfo.getplayIndex());
-            pendingRouteIndex = position;
-            routeSwitchInFlight = true;
-            for (int i = 0; i < dynamicRoutes.size(); i++) {
-                VodInfo.VodSeriesFlag f = dynamicRoutes.get(i);
-                boolean sel = (i == position);
-                if (f.selected != sel) {
-                    f.selected = sel;
-                    seriesFlagAdapter.notifyItemChanged(i);
-                }
-            }
+            routeDiscovery.beginRemoteSwitch(position, vodInfo.getplayIndex());
+            seriesFlagAdapter.notifyDataSetChanged();
             loadDetail(clicked.remoteVodId, clicked.remoteSourceKey);
         }
     }
 
     private boolean handleFailedRouteSwitch() {
-        if (!routeSwitchInFlight || vodInfo == null || vodInfo.seriesMap == null || vodInfo.seriesMap.isEmpty()) {
+        if (!routeDiscovery.isRouteSwitchInFlight() || vodInfo == null
+                || vodInfo.seriesMap == null || vodInfo.seriesMap.isEmpty()) {
             return false;
         }
-        routeSwitchInFlight = false;
-        pendingRouteIndex = -1;
-        pendingResumeEpisodeIndex = -1;
+        routeDiscovery.rollbackFailedSwitch(vodInfo);
         sourceKey = vodInfo.sourceKey;
         firstsourceKey = vodInfo.sourceKey;
         vodId = vodInfo.id;
-        for (int i = 0; i < dynamicRoutes.size(); i++) {
-            VodInfo.VodSeriesFlag f = dynamicRoutes.get(i);
-            f.selected = TextUtils.equals(f.remoteSourceKey, sourceKey)
-                    && (TextUtils.isEmpty(f.name) || TextUtils.equals(f.name, vodInfo.playFlag));
-        }
         seriesFlagAdapter.notifyDataSetChanged();
         showSuccess();
         Toast.makeText(DetailActivity.this, "该线路暂不可用，请切换其他线路", Toast.LENGTH_SHORT).show();
         return true;
-    }
-
-    private static String normalizeForRouteMatch(String name) {
-        String norm = TitleNormalizer.normalize(name);
-        if (norm.length() > 4 && norm.matches(".*(?:19|20)\\d{2}$")) {
-            norm = norm.substring(0, norm.length() - 4);
-        }
-        return norm;
-    }
-
-    private static String cleanTitleForRouteProbe(String rawName) {
-        if (rawName == null) return "";
-        String cleaned = PROBE_QUERY_SUFFIX.matcher(rawName.trim()).replaceAll("").trim();
-        return cleaned.isEmpty() ? rawName.trim() : cleaned;
-    }
-
-    private void scheduleDynamicRouteDiscovery() {
-        if (mGridViewFlag != null && routeDiscoveryDelayRunnable != null) {
-            mGridViewFlag.removeCallbacks(routeDiscoveryDelayRunnable);
-            routeDiscoveryDelayRunnable = null;
-        }
-        if (mVideo == null || TextUtils.isEmpty(mVideo.name) || dynamicRoutes.size() >= MAX_DYNAMIC_ROUTES) {
-            return;
-        }
-        if (!showPreview) {
-            startDynamicRouteDiscovery();
-            return;
-        }
-        // Let preview stream handshake take priority for ~800ms, then stream live routes from HTTP CMS sites.
-        routeDiscoveryDelayRunnable = () -> {
-            routeDiscoveryDelayRunnable = null;
-            if (!isFinishing() && !isDestroyed()) {
-                startDynamicRouteDiscovery();
-            }
-        };
-        if (mGridViewFlag != null) {
-            mGridViewFlag.postDelayed(routeDiscoveryDelayRunnable, 800L);
-        }
-    }
-
-    private void startDynamicRouteDiscovery() {
-        if (mVideo == null || TextUtils.isEmpty(mVideo.name) || dynamicRoutes.size() >= MAX_DYNAMIC_ROUTES) {
-            return;
-        }
-        final String queryTitle = cleanTitleForRouteProbe(mVideo.name);
-        if (TextUtils.isEmpty(queryTitle)) {
-            return;
-        }
-        initCheckedSourcesForSearch();
-        List<SourceBean> searchRequestList = new ArrayList<>(ApiConfig.get().getSourceBeanList());
-        SourceBean home = ApiConfig.get().getHomeSourceBean();
-        searchRequestList.remove(home);
-        if (home != null) searchRequestList.add(0, home);
-
-        List<String> siteKeys = SearchSessionController.selectHealthySources(
-                searchRequestList, mCheckSources, false, queryTitle);
-        List<String> filteredKeys = new ArrayList<>();
-        for (String key : siteKeys) {
-            if (!TextUtils.isEmpty(key) && !discoveredSourceKeys.contains(key)) {
-                filteredKeys.add(key);
-                if (filteredKeys.size() >= MAX_ROUTE_PROBE_SOURCES) {
-                    break;
-                }
-            }
-        }
-        if (filteredKeys.isEmpty()) {
-            return;
-        }
-        quickSearchController.start(queryTitle, filteredKeys, false, false, sourceKey, vodId,
-                (key, query, requestId) -> sourceViewModel.probeRoutes(key, query, requestId),
-                new SearchSessionController.ResultListener() {
-                    @Override
-                    public void onValidSourceItems(List<Movie.Video> validItems) {
-                        appendDynamicRoutes(validItems);
-                    }
-
-                    @Override
-                    public void onInitialFlush(List<Movie.Video> rankedBatch) {
-                        appendDynamicRoutes(rankedBatch);
-                    }
-
-                    @Override
-                    public void onLateAppend(List<Movie.Video> additionalItems) {
-                        appendDynamicRoutes(additionalItems);
-                    }
-
-                    @Override
-                    public void onAllFinished(boolean anyResultsDelivered) {
-                    }
-                });
-    }
-
-    private void appendDynamicRoutes(List<Movie.Video> items) {
-        if (items == null || items.isEmpty() || activeRouteTitleNorm.isEmpty()) {
-            return;
-        }
-        boolean added = false;
-        for (Movie.Video item : items) {
-            if (dynamicRoutes.size() >= MAX_DYNAMIC_ROUTES) {
-                break;
-            }
-            if (item == null || TextUtils.isEmpty(item.sourceKey) || TextUtils.isEmpty(item.id)
-                    || TextUtils.isEmpty(item.name)) {
-                continue;
-            }
-            if (!activeRouteTitleNorm.equals(normalizeForRouteMatch(item.name))) {
-                continue;
-            }
-            if (!discoveredSourceKeys.add(item.sourceKey)) {
-                continue;
-            }
-            VodInfo.VodSeriesFlag route = new VodInfo.VodSeriesFlag("");
-            route.remoteSourceKey = item.sourceKey;
-            route.remoteVodId = item.id;
-            route.routeNote = item.note;
-            route.selected = false;
-            dynamicRoutes.add(route);
-            seriesFlagAdapter.addData(route);
-            added = true;
-        }
-        if (added && !fullWindows) {
-            updatePlaylistSectionVisibility();
-        }
     }
 
     private void updatePlaylistSectionVisibility() {
@@ -1186,11 +989,11 @@ public class DetailActivity extends BaseActivity {
                     insertVod(firstsourceKey, vodInfo);
                 }
             }
-        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_RESULT && quickSearchController.accepts(event.requestId)) {
+        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_RESULT && routeDiscovery.acceptEvent(event.requestId)) {
             try {
-                quickSearchController.onSourceResult(event.obj == null ? null : (AbsXml) event.obj);
+                routeDiscovery.onProbeResult(event.obj == null ? null : (AbsXml) event.obj);
             } catch (Exception e) {
-                quickSearchController.onSourceResult(null);
+                routeDiscovery.onProbeResult(null);
             }
         }
     }
@@ -1239,7 +1042,7 @@ public class DetailActivity extends BaseActivity {
     }
 
     private void cancelQuickSearch() {
-        quickSearchController.cancel();
+        routeDiscovery.cancel();
     }
 
     private void insertVod(String sourceKey, VodInfo vodInfo) {
@@ -1265,12 +1068,7 @@ public class DetailActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
-        if (mGridViewFlag != null && routeDiscoveryDelayRunnable != null) {
-            mGridViewFlag.removeCallbacks(routeDiscoveryDelayRunnable);
-            routeDiscoveryDelayRunnable = null;
-        }
-        quickSearchController.destroy();
-        com.github.tvbox.osc.network.HttpClientFactory.cancelTag(AppGraph.get().http().searchClient(), "route_probe");
+        routeDiscovery.destroy();
         if (historyRepository != null) {
             historyRepository.close();
             historyRepository = null;
@@ -1403,7 +1201,7 @@ public class DetailActivity extends BaseActivity {
     private void playServerSwitch(boolean open) {
         if (open) {
             VodInfo.VodSeries vod = vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.getplayIndex());
-            PlayService.start(playFragment.getPlayer(), vodInfo.name + "&&" + vod.name);
+            PlayService.start(playFragment.getPlayer(), vodInfo.name + "&&" + vod.name, DetailActivity.class);
             registerActionReceiver(true);
         } else {
             if (ServiceUtils.isServiceRunning(PlayService.class)) {

@@ -1,13 +1,12 @@
 package com.github.tvbox.osc.player.controller;
 
-import static xyz.doikki.videoplayer.util.PlayerUtils.stringForTimeVod;
-
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Message;
 import android.view.KeyEvent;
@@ -30,6 +29,7 @@ import androidx.recyclerview.widget.DiffUtil;
 import androidx.transition.TransitionManager;
 
 import com.chad.library.adapter.base.BaseQuickAdapter;
+import com.chad.library.adapter.base.BaseViewHolder;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
@@ -40,12 +40,9 @@ import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.thirdparty.Kodi;
 import com.github.tvbox.osc.player.thirdparty.MXPlayer;
 import com.github.tvbox.osc.player.thirdparty.ReexPlayer;
+import com.github.tvbox.osc.player.core.PlaybackState;
+import com.github.tvbox.osc.player.host.PlaybackFormatUtil;
 import com.github.tvbox.osc.subtitle.widget.SimpleSubtitleView;
-import com.github.tvbox.osc.ui.activity.DetailActivity;
-import com.github.tvbox.osc.ui.activity.HomeActivity;
-import com.github.tvbox.osc.ui.adapter.ParseAdapter;
-import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
-import com.github.tvbox.osc.ui.dialog.SelectDialog;
 import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.PlayerHelper;
@@ -65,9 +62,6 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
-
-import xyz.doikki.videoplayer.player.VideoView;
-import xyz.doikki.videoplayer.util.PlayerUtils;
 
 public class VodController extends BaseController {
     public VodController(@NonNull @NotNull Context context) {
@@ -478,7 +472,20 @@ public class VodController extends BaseController {
         });
 
         mGridView.setLayoutManager(new V7LinearLayoutManager(getContext(), 0, false));
-        ParseAdapter parseAdapter = new ParseAdapter();
+        BaseQuickAdapter<ParseBean, BaseViewHolder> parseAdapter = new BaseQuickAdapter<ParseBean, BaseViewHolder>(
+                R.layout.item_play_parse, new ArrayList<>()) {
+            @Override
+            protected void convert(BaseViewHolder helper, ParseBean item) {
+                TextView tvParse = helper.getView(R.id.tvParse);
+                tvParse.setVisibility(View.VISIBLE);
+                if (item.isDefault() && mContext instanceof BaseActivity) {
+                    tvParse.setTextColor(((BaseActivity) mContext).getThemeColor());
+                } else {
+                    tvParse.setTextColor(Color.WHITE);
+                }
+                tvParse.setText(item.getName());
+            }
+        };
         parseAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
             @Override
             public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
@@ -506,7 +513,7 @@ public class VodController extends BaseController {
                 long duration = mControlWrapper.getDuration();
                 long newPosition = (duration * progress) / seekBar.getMax();
                 if (mCurrentTime != null)
-                    mCurrentTime.setText(stringForTimeVod((int) newPosition));
+                    mCurrentTime.setText(PlaybackFormatUtil.stringForTimeVod((int) newPosition));
             }
 
             @Override
@@ -730,57 +737,8 @@ public class VodController extends BaseController {
             @Override
             public void onClick(View view) {
                 FastClickCheckUtil.check(view);
-                try {
-                    int currentPlayer = mPlayerConfig.getInt("pl");
-                    ArrayList<Integer> players = new ArrayList<>();
-                    players.add(2);  // Exo
-                    players.add(0);  // System
-                    if (mxPlayerExist) {
-                        players.add(10);
-                    }
-                    if (reexPlayerExist) {
-                        players.add(11);
-                    }
-                    if (KodiExist) {
-                        players.add(12);
-                    }
-                    int defaultPos = players.indexOf(currentPlayer);
-                    if (defaultPos < 0) defaultPos = 0;
-                    SelectDialog<Integer> dialog = new SelectDialog<>(mActivity);
-                    dialog.setTip(HomeActivity.getRes().getString(R.string.dia_player));
-                    dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<Integer>() {
-                        @Override
-                        public void click(Integer value, int pos) {
-                            try {
-                                dialog.cancel();
-                                int thisPlayType = players.get(pos);
-                                mPlayerConfig.put("pl", thisPlayType);
-                                updatePlayerCfgView();
-                                listener.updatePlayerCfg();
-                                listener.replay(false);
-                            } catch (Exception e) {
-                                e.printStackTrace();
-                            }
-                        }
-
-                        @Override
-                        public String getDisplay(Integer val) {
-                            return PlayerHelper.getPlayerName(val);
-                        }
-                    }, new DiffUtil.ItemCallback<Integer>() {
-                        @Override
-                        public boolean areItemsTheSame(@NonNull @NotNull Integer oldItem, @NonNull @NotNull Integer newItem) {
-                            return oldItem.intValue() == newItem.intValue();
-                        }
-
-                        @Override
-                        public boolean areContentsTheSame(@NonNull @NotNull Integer oldItem, @NonNull @NotNull Integer newItem) {
-                            return oldItem.intValue() == newItem.intValue();
-                        }
-                    }, players, defaultPos);
-                    dialog.show();
-                } catch (JSONException e) {
-                    e.printStackTrace();
+                if (listener != null) {
+                    listener.selectPlayerKernel();
                 }
             }
         });
@@ -798,14 +756,14 @@ public class VodController extends BaseController {
                 if (mSubtitleView.getVisibility() == View.GONE) {
                     mSubtitleView.setVisibility(VISIBLE);
                     hideBottom();
-                    Toast.makeText(getContext(), HomeActivity.getRes().getString(R.string.vod_sub_on), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(), getContext().getString(R.string.vod_sub_on), Toast.LENGTH_SHORT).show();
                 } else {
                     mSubtitleView.setVisibility(View.GONE);
                     // mSubtitleView.destroy();
                     // mSubtitleView.clearSubtitleCache();
                     // mSubtitleView.isInternal = false;
                     hideBottom();
-                    Toast.makeText(getContext(), HomeActivity.getRes().getString(R.string.vod_sub_off), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(), getContext().getString(R.string.vod_sub_off), Toast.LENGTH_SHORT).show();
                 }
                 return true;
             }
@@ -974,8 +932,8 @@ public class VodController extends BaseController {
                     mProgressTop.setVisibility(GONE);
                     mHandler.removeCallbacks(mHideBottomRunnable);
                     if (mActivity != null) {
-                        if (mActivity.getClass().getSimpleName().equals("DetailActivity")) {
-                            ((DetailActivity) mActivity).toggleFullPreview();
+                        if (mActivity instanceof FullscreenToggleHost) {
+                            ((FullscreenToggleHost) mActivity).toggleFullPreview();
                         } else {
                             mActivity.finish();
                         }
@@ -1053,14 +1011,14 @@ public class VodController extends BaseController {
         KodiExist = Kodi.getPackageInfo() != null;
     }
 
-    void updatePlayerCfgView() {
+    public void updatePlayerCfgView() {
         try {
             int playerType = mPlayerConfig.optInt("pl", PlayerHelper.PLAYER_EXO);
             mPlayerTxt.setText(PlayerHelper.getPlayerName(playerType));
             mPlayerScaleTxt.setText(PlayerHelper.getScaleName(mPlayerConfig.optInt("sc", 0)));
             mFFwdTxt.setText("x" + mPlayerConfig.optDouble("sp", 1.0));
-            mPlayerTimeStartBtn.setText(PlayerUtils.stringForTime(mPlayerConfig.getInt("st") * 1000));
-            mPlayerTimeSkipBtn.setText(PlayerUtils.stringForTime(mPlayerConfig.getInt("et") * 1000));
+            mPlayerTimeStartBtn.setText(PlaybackFormatUtil.stringForTime(mPlayerConfig.getInt("st") * 1000));
+            mPlayerTimeSkipBtn.setText(PlaybackFormatUtil.stringForTime(mPlayerConfig.getInt("et") * 1000));
             mPlayerTimeStepBtn.setText(AppGraph.get().settings().playback().seekStepSeconds + "s");
 //            mSubtitleBtn.setVisibility(playerType == 1 ? VISIBLE : GONE);
 //            mAudioTrackBtn.setVisibility(playerType == 1 ? VISIBLE : GONE);
@@ -1106,6 +1064,8 @@ public class VodController extends BaseController {
 
         void selectPlayLine();
 
+        void selectPlayerKernel();
+
         void onPlaybackProgressTick(int positionMs, int durationMs);
 
     }
@@ -1147,13 +1107,13 @@ public class VodController extends BaseController {
         Date afterAdd = new Date(t + TimeRemaining);
         SimpleDateFormat timeEnd = new SimpleDateFormat("HH:mm:ss", Locale.ENGLISH);
         if (isPaused) {
-            mTimeEnd.setText(getContext().getString(R.string.vod_remaining_time) + " " + PlayerUtils.stringForTime((int) TimeRemaining) + " | " + getContext().getString(R.string.vod_ends_at) + " " + timeEnd.format(afterAdd));
+            mTimeEnd.setText(getContext().getString(R.string.vod_remaining_time) + " " + PlaybackFormatUtil.stringForTime((int) TimeRemaining) + " | " + getContext().getString(R.string.vod_ends_at) + " " + timeEnd.format(afterAdd));
         } else {
             mTimeEnd.setText(getContext().getString(R.string.vod_ends_at) + " " + timeEnd.format(afterAdd));
         }
-        mCurrentTime.setText(PlayerUtils.stringForTimeVod(position));
-        mTotalTime.setText(PlayerUtils.stringForTimeVod(duration));
-        seekTime.setText((PlayerUtils.stringForTime(position)) + " | " + (PlayerUtils.stringForTime(duration))); //右上角进度条时间显示
+        mCurrentTime.setText(PlaybackFormatUtil.stringForTimeVod(position));
+        mTotalTime.setText(PlaybackFormatUtil.stringForTimeVod(duration));
+        seekTime.setText((PlaybackFormatUtil.stringForTime(position)) + " | " + (PlaybackFormatUtil.stringForTime(duration))); //右上角进度条时间显示
         if (duration > 0) {
             mSeekBar.setEnabled(true);
             int pos = (int) (position * 1.0 / duration * mSeekBar.getMax());
@@ -1231,7 +1191,7 @@ public class VodController extends BaseController {
         } else {
             mProgressIcon.setImageResource(R.drawable.play_rewind);
         }
-        mProgressText.setText(PlayerUtils.stringForTime(seekTo) + " / " + PlayerUtils.stringForTime(duration));
+        mProgressText.setText(PlaybackFormatUtil.stringForTime(seekTo) + " / " + PlaybackFormatUtil.stringForTime(duration));
 
         // takagen99: Update Minibar
         int percent = (int) (((double) seekTo / (double) duration) * 100);
@@ -1265,33 +1225,33 @@ public class VodController extends BaseController {
         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH_NOTIFY, null));
         listener.playStateChanged(playState);
         switch (playState) {
-            case VideoView.STATE_IDLE:
+            case PlaybackState.STATE_IDLE:
                 break;
-            case VideoView.STATE_PLAYING:
+            case PlaybackState.STATE_PLAYING:
                 isPaused = false;
                 mPauseImg.setImageDrawable(getResources().getDrawable(R.drawable.v_pause));
                 startProgress();
                 break;
-            case VideoView.STATE_PAUSED:
+            case PlaybackState.STATE_PAUSED:
                 isPaused = true;
                 mPauseImg.setImageDrawable(getResources().getDrawable(R.drawable.v_play));
                 break;
-            case VideoView.STATE_ERROR:
+            case PlaybackState.STATE_ERROR:
                 listener.errReplay();
                 break;
-            case VideoView.STATE_PREPARED:
+            case PlaybackState.STATE_PREPARED:
                 listener.prepared();
                 // takagen99 : Add Video Resolution
                 if (mControlWrapper.getVideoSize().length >= 2) {
                     mPlayerResolution.setText(mControlWrapper.getVideoSize()[0] + " x " + mControlWrapper.getVideoSize()[1]);
                     initLandscapePortraitBtnInfo();
                 }
-            case VideoView.STATE_BUFFERED:
+            case PlaybackState.STATE_BUFFERED:
                 break;
-            case VideoView.STATE_PREPARING:
-            case VideoView.STATE_BUFFERING:
+            case PlaybackState.STATE_PREPARING:
+            case PlaybackState.STATE_BUFFERING:
                 break;
-            case VideoView.STATE_PLAYBACK_COMPLETED:
+            case PlaybackState.STATE_PLAYBACK_COMPLETED:
                 listener.playNext(true);
                 break;
         }
@@ -1556,7 +1516,7 @@ public class VodController extends BaseController {
     // takagen99 : Added double tap to rewind or fast forward with animation
     @Override
     public boolean onDoubleTap(MotionEvent e) {
-        int threeScreen = PlayerUtils.getScreenWidth(getContext(), true) / 3;
+        int threeScreen = PlaybackFormatUtil.getScreenWidth(getContext()) / 3;
 
         if (e.getX() > 0 && e.getX() < threeScreen) {
             // left side <<<<<

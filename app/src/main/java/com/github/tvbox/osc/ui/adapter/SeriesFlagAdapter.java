@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.ui.adapter;
 
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.TextView;
 
@@ -11,8 +12,8 @@ import com.github.tvbox.osc.bean.VodInfo;
 import java.util.ArrayList;
 
 /**
- * Unified playback route chip adapter (combines local direct routes + dynamically discovered
- * network routes into one seamless "线路 1 / 线路 2 / 线路 3..." strip with zero technical jargon).
+ * Unified playback route chip adapter rendering ranked routes ("线路 1 / 线路 2 · 4K / 线路 3 · 超清")
+ * with zero site/provider jargon.
  */
 public class SeriesFlagAdapter extends BaseQuickAdapter<VodInfo.VodSeriesFlag, BaseViewHolder> {
     public SeriesFlagAdapter() {
@@ -29,6 +30,10 @@ public class SeriesFlagAdapter extends BaseQuickAdapter<VodInfo.VodSeriesFlag, B
             select.setVisibility(item.selected ? View.VISIBLE : View.GONE);
         }
         int pos = helper.getAdapterPosition();
-        tvSeries.setText("线路 " + (Math.max(0, pos) + 1));
+        String label = "线路 " + (Math.max(0, pos) + 1);
+        if (!TextUtils.isEmpty(item.qualityBadge)) {
+            label = label + " · " + item.qualityBadge;
+        }
+        tvSeries.setText(label);
     }
 }

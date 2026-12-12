@@ -66,6 +66,7 @@ public final class VodPlaybackEngine {
         String ownerTag();
         Context context();
         Activity activity();
+        PlaybackUiPort uiPort();
         CustomAdapt customAdapt();
         boolean isHostAlive();
         boolean isInPictureInPictureMode();
@@ -172,10 +173,14 @@ public final class VodPlaybackEngine {
         this.controller.setCanChangePosition(true);
         this.controller.setEnableInNormal(true);
         this.controller.setGestureEnabled(true);
-        videoView.setProgressManager(coordinator().createProgressManager());
+        videoView.setProgressStore(coordinator().createProgressStore());
         this.controller.setListener(createControlListener());
         videoView.setVideoController(this.controller);
-        videoView.setmHandler(this.handler);
+        videoView.setPlaybackErrorListener((code, message) -> {
+            if (!TextUtils.isEmpty(message)) {
+                handler.post(() -> setTip(message, false, true));
+            }
+        });
 
         if (sourceViewModel != null) {
             sourceViewModel.playResult.observeForever(playResultObserver);
@@ -394,6 +399,7 @@ public final class VodPlaybackEngine {
             sessionCoordinator = new PlaybackSessionCoordinator(ownerTag, new PlaybackSessionCoordinator.Host() {
                 @Override public Context context() { return host.context(); }
                 @Override public Activity activity() { return host.activity(); }
+                @Override public PlaybackUiPort uiPort() { return host.uiPort(); }
                 @Override public VodInfo vodInfo() { return vodInfo; }
                 @Override public String sourceKey() { return sourceKey; }
                 @Override public JSONObject playerConfig() { return vodPlayerCfg; }
@@ -457,6 +463,7 @@ public final class VodPlaybackEngine {
                 @Override public MyVideoView videoView() { return videoView; }
                 @Override public VodController controller() { return controller; }
                 @Override public VodInfo vodInfo() { return vodInfo; }
+                @Override public PlaybackUiPort uiPort() { return host.uiPort(); }
                 @Override public String activeSessionId() { return playSessionId; }
                 @Override public boolean isHostAlive() { return host.isHostAlive(); }
                 @Override public boolean isInPictureInPictureMode() { return host.isInPictureInPictureMode(); }
@@ -475,6 +482,28 @@ public final class VodPlaybackEngine {
             @Override
             public void selectPlayLine() {
                 coordinator().openPlayLinePicker();
+            }
+
+            @Override
+            public void selectPlayerKernel() {
+                Activity act = host.activity();
+                PlaybackUiPort uiPort = host.uiPort();
+                if (act == null || uiPort == null || vodPlayerCfg == null) return;
+                int currentPl = vodPlayerCfg.optInt("pl", PlayerHelper.PLAYER_EXO);
+                uiPort.showPlayerKernelDialog(act, currentPl, selectedPl -> {
+                    try {
+                        vodPlayerCfg.put("pl", selectedPl);
+                        if (controller != null) controller.updatePlayerCfgView();
+                        if (vodInfo != null) {
+                            vodInfo.playerCfg = vodPlayerCfg.toString();
+                            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH, vodPlayerCfg));
+                        }
+                        coordinator().resetRetryCounter();
+                        play(false);
+                    } catch (Throwable ignored) {
+                        // Ignore JSON update error.
+                    }
+                });
             }
 
             @Override

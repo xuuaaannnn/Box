@@ -24,7 +24,9 @@ import com.github.tvbox.osc.event.PlaybackFirstFrameEvent;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.MyVideoView;
 import com.github.tvbox.osc.player.controller.VodController;
+import com.github.tvbox.osc.player.session.PlaybackUiPort;
 import com.github.tvbox.osc.player.session.VodPlaybackEngine;
+import com.github.tvbox.osc.ui.dialog.PlaybackPickerDialogs;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 
 import org.greenrobot.eventbus.EventBus;
@@ -77,6 +79,7 @@ public class PlayActivity extends BaseActivity {
             @Override public String ownerTag() { return "activity"; }
             @Override public Context context() { return mContext; }
             @Override public Activity activity() { return PlayActivity.this; }
+            @Override public PlaybackUiPort uiPort() { return PlaybackPickerDialogs.get(); }
             @Override public CustomAdapt customAdapt() { return PlayActivity.this; }
             @Override public boolean isHostAlive() { return !isFinishing() && !isDestroyed(); }
             @Override public boolean isInPictureInPictureMode() {

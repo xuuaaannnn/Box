@@ -2,11 +2,10 @@ package com.github.tvbox.osc.subtitle;
 
 import androidx.annotation.Nullable;
 
+import com.github.tvbox.osc.player.core.MediaPlayerAdapter;
 import com.github.tvbox.osc.subtitle.model.Subtitle;
 
 import java.util.List;
-
-import xyz.doikki.videoplayer.player.AbstractPlayer;
 
 /**
  * @author AveryZhong.
@@ -66,7 +65,7 @@ public interface SubtitleEngine {
      *
      * @param mediaPlayer mediaPlayer
      */
-    void bindToMediaPlayer(AbstractPlayer mediaPlayer);
+    void bindToMediaPlayer(MediaPlayerAdapter mediaPlayer);
 
     /**
      * 设置字幕准备完成监接口

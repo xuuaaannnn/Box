@@ -20,19 +20,25 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.MyVideoView;
-import com.github.tvbox.osc.ui.activity.DetailActivity;
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 import org.json.JSONObject;
 
 public class PlayService extends Service {
-	static String videoInfo = "TVBox&&第一集";
-    private static MyVideoView videoView;
+    public static final String BROADCAST_ACTION = "VOD_CONTROL";
+    public static final int BROADCAST_ACTION_PREV = 0;
+    public static final int BROADCAST_ACTION_PLAYPAUSE = 1;
+    public static final int BROADCAST_ACTION_NEXT = 2;
 
-    public static void start(MyVideoView controller,String currentVideoInfo) {
+    static String videoInfo = "TVBox&&第一集";
+    private static MyVideoView videoView;
+    private static Class<?> targetActivityClass;
+
+    public static void start(MyVideoView controller, String currentVideoInfo, Class<?> activityClass) {
         videoInfo = currentVideoInfo;
         PlayService.videoView = controller;
+        PlayService.targetActivityClass = activityClass;
         ContextCompat.startForegroundService(App.getInstance(), new Intent(App.getInstance(), PlayService.class));
     }
 
@@ -79,9 +85,9 @@ public class PlayService extends Service {
         remoteViews.setImageViewResource(R.id.iv_play_pause,videoView.isPlaying()?R.drawable.ic_notify_pause:R.drawable.ic_notify_play);
 
         // 创建通知栏操作
-        remoteViews.setOnClickPendingIntent(R.id.iv_previous, getPendingIntent(DetailActivity.BROADCAST_ACTION_PREV));
-        remoteViews.setOnClickPendingIntent(R.id.iv_play_pause, getPendingIntent(DetailActivity.BROADCAST_ACTION_PLAYPAUSE));
-        remoteViews.setOnClickPendingIntent(R.id.iv_next, getPendingIntent(DetailActivity.BROADCAST_ACTION_NEXT));
+        remoteViews.setOnClickPendingIntent(R.id.iv_previous, getPendingIntent(BROADCAST_ACTION_PREV));
+        remoteViews.setOnClickPendingIntent(R.id.iv_play_pause, getPendingIntent(BROADCAST_ACTION_PLAYPAUSE));
+        remoteViews.setOnClickPendingIntent(R.id.iv_next, getPendingIntent(BROADCAST_ACTION_NEXT));
         
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.app_icon)
@@ -100,11 +106,13 @@ public class PlayService extends Service {
     }
 
     private PendingIntent getPendingIntentActivity() {
-        Intent intent = new Intent(this, DetailActivity.class);
+        Intent intent = targetActivityClass != null
+                ? new Intent(this, targetActivityClass)
+                : getPackageManager().getLaunchIntentForPackage(getPackageName());
         return PendingIntent.getActivity(this, 1, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
     public static PendingIntent getPendingIntent(int actionCode) {
-        return PendingIntent.getBroadcast(App.getInstance(), actionCode, new Intent(DetailActivity.BROADCAST_ACTION).putExtra("action", actionCode).setPackage(App.getInstance().getPackageName()),PendingIntent.FLAG_UPDATE_CURRENT);
+        return PendingIntent.getBroadcast(App.getInstance(), actionCode, new Intent(BROADCAST_ACTION).putExtra("action", actionCode).setPackage(App.getInstance().getPackageName()),PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     @Override

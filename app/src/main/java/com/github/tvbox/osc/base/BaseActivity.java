@@ -23,7 +23,7 @@ import com.github.tvbox.osc.callback.EmptyCallback;
 import com.github.tvbox.osc.callback.LoadingCallback;
 import com.github.tvbox.osc.core.config.PlaybackConfig;
 import com.github.tvbox.osc.di.AppGraph;
-import com.github.tvbox.osc.ui.activity.DetailActivity;
+import com.github.tvbox.osc.player.host.PlaybackFormatUtil;
 import com.github.tvbox.osc.util.AppManager;
 import com.github.tvbox.osc.util.LocaleHelper;
 import com.kingja.loadsir.callback.Callback;
@@ -37,7 +37,6 @@ import java.io.InputStreamReader;
 
 import me.jessyan.autosize.AutoSizeCompat;
 import me.jessyan.autosize.internal.CustomAdapt;
-import xyz.doikki.videoplayer.util.CutoutUtil;
 
 /**
  * @author pj567
@@ -74,7 +73,7 @@ public abstract class BaseActivity extends AppCompatActivity implements CustomAd
         super.onCreate(savedInstanceState);
         setContentView(getLayoutResID());
         mContext = this;
-        CutoutUtil.adaptCutoutAboveAndroidP(mContext, true);//设置刘海
+        PlaybackFormatUtil.adaptCutoutAboveAndroidP(mContext, true);
         AppManager.getInstance().addActivity(this);
         init();
         setScreenOn();
@@ -226,10 +225,9 @@ public abstract class BaseActivity extends AppCompatActivity implements CustomAd
     }
 
     public void jumpActivity(Class<? extends BaseActivity> clazz, Bundle bundle) {
-        if (DetailActivity.class.isAssignableFrom(clazz)
+        if (PipSingleTaskActivity.class.isAssignableFrom(clazz)
                 && AppGraph.get().settings().playback().backgroundPlayMode == PlaybackConfig.BG_PIP) {
-            //1.重新打开singleTask的页面(关闭小窗) 2.关闭画中画，重进detail再开启画中画会闪退
-            ActivityUtils.finishActivity(DetailActivity.class);
+            ActivityUtils.finishActivity(clazz);
         }
         Intent intent = new Intent(mContext, clazz);
         intent.putExtras(bundle);

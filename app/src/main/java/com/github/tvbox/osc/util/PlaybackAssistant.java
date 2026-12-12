@@ -1,17 +1,10 @@
 package com.github.tvbox.osc.util;
 
-import android.content.Context;
-
-import androidx.annotation.NonNull;
-import androidx.recyclerview.widget.DiffUtil;
-
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.core.playback.NextEpisodePreloadCache;
 import com.github.tvbox.osc.core.playback.SwitchBudget;
 import com.github.tvbox.osc.core.proxy.WarmSegmentCache;
 import com.github.tvbox.osc.server.RemoteServer;
-import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
-import com.github.tvbox.osc.ui.dialog.SelectDialog;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -121,93 +114,6 @@ public final class PlaybackAssistant {
             }
         }
         return null;
-    }
-
-    public static void showEpisodeDialog(Context context, VodInfo vodInfo, EpisodeSelectCallback callback) {
-        if (context == null || vodInfo == null || vodInfo.seriesMap == null || callback == null) return;
-        List<VodInfo.VodSeries> list = vodInfo.seriesMap.get(vodInfo.playFlag);
-        if (list == null || list.isEmpty()) return;
-        final List<VodInfo.VodSeries> episodes = new ArrayList<>(list);
-        int current = vodInfo.getplayIndex();
-        if (current < 0 || current >= episodes.size()) current = 0;
-        SelectDialog<VodInfo.VodSeries> dialog = new SelectDialog<>(context);
-        dialog.setTip("选择剧集 (" + (current + 1) + "/" + episodes.size() + ")");
-        dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<VodInfo.VodSeries>() {
-            @Override
-            public void click(VodInfo.VodSeries value, int pos) {
-                dialog.cancel();
-                callback.onEpisodeSelected(pos);
-            }
-
-            @Override
-            public String getDisplay(VodInfo.VodSeries val) {
-                return val == null || val.name == null ? "" : val.name;
-            }
-        }, new DiffUtil.ItemCallback<VodInfo.VodSeries>() {
-            @Override
-            public boolean areItemsTheSame(@NonNull VodInfo.VodSeries oldItem, @NonNull VodInfo.VodSeries newItem) {
-                return oldItem == newItem || (oldItem.url != null && oldItem.url.equals(newItem.url));
-            }
-
-            @Override
-            public boolean areContentsTheSame(@NonNull VodInfo.VodSeries oldItem, @NonNull VodInfo.VodSeries newItem) {
-                return oldItem.name != null && oldItem.name.equals(newItem.name);
-            }
-        }, episodes, current);
-        dialog.show();
-    }
-
-    public static void showPlayLineDialog(Context context, VodInfo vodInfo, LineSelectCallback callback) {
-        if (context == null || vodInfo == null || vodInfo.seriesFlags == null || vodInfo.seriesMap == null || callback == null) {
-            return;
-        }
-        final List<VodInfo.VodSeriesFlag> flags = new ArrayList<>(vodInfo.seriesFlags);
-        if (flags.isEmpty()) return;
-        int currentFlagIndex = 0;
-        for (int i = 0; i < flags.size(); i++) {
-            if (flags.get(i) != null && flags.get(i).name != null && flags.get(i).name.equals(vodInfo.playFlag)) {
-                currentFlagIndex = i;
-                break;
-            }
-        }
-        final int currentEpisodeIdx = vodInfo.getplayIndex();
-        List<VodInfo.VodSeries> curList = vodInfo.seriesMap.get(vodInfo.playFlag);
-        final String currentEpisodeName = (curList != null && currentEpisodeIdx >= 0 && currentEpisodeIdx < curList.size())
-                ? curList.get(currentEpisodeIdx).name : null;
-
-        SelectDialog<VodInfo.VodSeriesFlag> dialog = new SelectDialog<>(context);
-        dialog.setTip("切换播放线路");
-        dialog.setAdapter(null, new SelectDialogAdapter.SelectDialogInterface<VodInfo.VodSeriesFlag>() {
-            @Override
-            public void click(VodInfo.VodSeriesFlag value, int pos) {
-                dialog.cancel();
-                if (value == null || value.name == null) return;
-                List<VodInfo.VodSeries> target = vodInfo.seriesMap.get(value.name);
-                int matched = findMatchingEpisodeIndex(target, currentEpisodeName, currentEpisodeIdx);
-                if (matched >= 0) {
-                    callback.onLineSelected(value.name, matched);
-                }
-            }
-
-            @Override
-            public String getDisplay(VodInfo.VodSeriesFlag val) {
-                if (val == null || val.name == null) return "";
-                List<VodInfo.VodSeries> list = vodInfo.seriesMap.get(val.name);
-                int count = list == null ? 0 : list.size();
-                return val.name + " (" + count + "集)";
-            }
-        }, new DiffUtil.ItemCallback<VodInfo.VodSeriesFlag>() {
-            @Override
-            public boolean areItemsTheSame(@NonNull VodInfo.VodSeriesFlag oldItem, @NonNull VodInfo.VodSeriesFlag newItem) {
-                return oldItem.name != null && oldItem.name.equals(newItem.name);
-            }
-
-            @Override
-            public boolean areContentsTheSame(@NonNull VodInfo.VodSeriesFlag oldItem, @NonNull VodInfo.VodSeriesFlag newItem) {
-                return oldItem.name != null && oldItem.name.equals(newItem.name);
-            }
-        }, flags, currentFlagIndex);
-        dialog.show();
     }
 
     /**
