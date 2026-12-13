@@ -45,19 +45,45 @@
         app:layout_constraintRight_toRightOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <androidx.appcompat.widget.AppCompatImageView
+        <LinearLayout
             android:id="@+id/tvFind"
-            android:layout_width="@dimen/cinema_icon_btn"
-            android:layout_height="@dimen/cinema_icon_btn"
-            android:layout_marginEnd="14mm"
-            android:layout_marginRight="14mm"
-            android:background="@drawable/button_dialog_vod"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/cinema_nav_h"
+            android:layout_marginEnd="8mm"
+            android:layout_marginRight="8mm"
+            android:background="@drawable/button_home_sort_focus"
             android:clickable="true"
             android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:gravity="center"
+            android:nextFocusDown="@id/contentLayout"
             android:nextFocusRight="@id/mGridViewCategory"
-            android:padding="8mm"
-            android:src="@drawable/hm_search"
-            app:tint="@color/cinema_nav_text_selector" />
+            android:orientation="horizontal"
+            android:paddingLeft="14mm"
+            android:paddingRight="14mm">
+
+            <androidx.appcompat.widget.AppCompatImageView
+                android:id="@+id/ivFindIcon"
+                android:layout_width="17mm"
+                android:layout_height="17mm"
+                android:duplicateParentState="true"
+                android:focusable="false"
+                android:src="@drawable/hm_search"
+                app:tint="@color/cinema_nav_text_selector" />
+
+            <TextView
+                android:id="@+id/tvFindLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6mm"
+                android:layout_marginLeft="6mm"
+                android:duplicateParentState="true"
+                android:focusable="false"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/hm_search"
+                android:textColor="@color/cinema_nav_text_selector"
+                android:textSize="@dimen/cinema_text_nav" />
+        </LinearLayout>
 
         <com.owen.tvrecyclerview.widget.TvRecyclerView
             android:id="@+id/mGridViewCategory"
@@ -81,6 +107,7 @@
             android:background="@drawable/button_dialog_vod"
             android:clickable="true"
             android:focusable="true"
+            android:nextFocusDown="@id/contentLayout"
             android:nextFocusLeft="@id/mGridViewCategory"
             android:padding="8mm"
             android:src="@drawable/hm_settings"

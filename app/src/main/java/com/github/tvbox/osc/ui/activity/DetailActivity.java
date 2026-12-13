@@ -47,6 +47,7 @@ import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.bean.VodSeriesGroup;
 import com.github.tvbox.osc.core.history.HistoryRepository;
 import com.github.tvbox.osc.core.history.WorkKey;
+import com.github.tvbox.osc.core.vod.RouteSeed;
 import com.github.tvbox.osc.player.controller.FullscreenToggleHost;
 import com.github.tvbox.osc.source.RouteDiscoveryService;
 import com.github.tvbox.osc.storage.WatchHistoryRepository;
@@ -100,6 +101,8 @@ import java.util.regex.Pattern;
  * @description:
  */
 public class DetailActivity extends BaseActivity implements PipSingleTaskActivity, FullscreenToggleHost {
+    public static final String EXTRA_ROUTE_SEEDS = "routeSeeds";
+
     private LinearLayout llLayout;
     private FragmentContainerView llPlayerFragmentContainer;
     private View llPlayerFragmentContainerBlock;
@@ -923,6 +926,16 @@ public class DetailActivity extends BaseActivity implements PipSingleTaskActivit
         Intent intent = getIntent();
         if (intent != null && intent.getExtras() != null) {
             Bundle bundle = intent.getExtras();
+            Object rawSeeds = bundle.getSerializable(EXTRA_ROUTE_SEEDS);
+            if (rawSeeds instanceof List) {
+                List<RouteSeed> seeds = new ArrayList<>();
+                for (Object entry : (List<?>) rawSeeds) {
+                    if (entry instanceof RouteSeed) {
+                        seeds.add((RouteSeed) entry);
+                    }
+                }
+                routeDiscovery.setSeededRoutes(seeds);
+            }
             loadDetail(bundle.getString("id", null), bundle.getString("sourceKey", ""));
         }
     }

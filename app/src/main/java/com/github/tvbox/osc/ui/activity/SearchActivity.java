@@ -44,7 +44,9 @@ import com.github.tvbox.osc.ui.tv.QRCodeGen;
 import com.github.tvbox.osc.ui.tv.widget.CustomEditText;
 import com.github.tvbox.osc.ui.tv.widget.SearchKeyboard;
 import com.github.tvbox.osc.core.config.PreferenceConfig;
+import com.github.tvbox.osc.core.vod.RouteSeed;
 import com.github.tvbox.osc.di.AppGraph;
+import com.github.tvbox.osc.source.RouteDiscoveryService;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SearchSessionController;
@@ -223,6 +225,16 @@ public class SearchActivity extends BaseActivity {
                 FastClickCheckUtil.check(view);
                 Movie.Video video = searchAdapter.getData().get(position);
                 if (video != null) {
+                    ArrayList<RouteSeed> routeSeeds = new ArrayList<>();
+                    List<Movie.Video> alternatives = searchController.getMatchedAlternatives(video);
+                    for (Movie.Video candidate : alternatives) {
+                        if (candidate == null || TextUtils.isEmpty(candidate.sourceKey)
+                                || TextUtils.isEmpty(candidate.id)) {
+                            continue;
+                        }
+                        routeSeeds.add(new RouteSeed(candidate.sourceKey, candidate.id, candidate.name, candidate.note));
+                        if (routeSeeds.size() >= RouteDiscoveryService.MAX_DYNAMIC_ROUTES) break;
+                    }
                     try {
                         cancel();
                     } catch (Throwable th) {
@@ -231,6 +243,9 @@ public class SearchActivity extends BaseActivity {
                     Bundle bundle = new Bundle();
                     bundle.putString("id", video.id);
                     bundle.putString("sourceKey", video.sourceKey);
+                    if (!routeSeeds.isEmpty()) {
+                        bundle.putSerializable(DetailActivity.EXTRA_ROUTE_SEEDS, routeSeeds);
+                    }
                     jumpActivity(DetailActivity.class, bundle);
                 }
             }

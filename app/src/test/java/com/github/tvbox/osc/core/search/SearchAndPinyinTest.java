@@ -186,4 +186,34 @@ public class SearchAndPinyinTest {
                 Arrays.asList("<hl>绝命毒师</hl>", "绝命毒师第五季"), hints, 10);
         assertEquals(Arrays.asList("绝命毒师", "绝命毒师第五季", "续命之徒：绝命毒师电影"), merged);
     }
+
+    @Test
+    public void searchAggregatorReturnsAllRankedAlternativesForSelectedGroup() {
+        SearchAggregator<DummyVod> agg = new SearchAggregator<>(
+                "绝命毒师",
+                ADAPTER,
+                sourceKey -> "fast4k".equals(sourceKey) ? 0.95d : ("mid".equals(sourceKey) ? 0.70d : 0.40d),
+                null,
+                true);
+        DummyVod slow = new DummyVod("slow", "10", "绝命毒师 第一季", "美剧", "更新至07集", 2008);
+        DummyVod mid = new DummyVod("mid", "20", "绝命毒师第1季", "美剧", "1080P", 0);
+        DummyVod fast = new DummyVod("fast4k", "30", "绝命毒师 第一季", "美剧", "4K蓝光", 2008);
+        DummyVod s2 = new DummyVod("fast4k", "40", "绝命毒师 第二季", "美剧", "4K", 2009);
+
+        assertTrue(agg.add(slow));
+        assertFalse(agg.add(mid));
+        assertFalse(agg.add(fast));
+        assertTrue(agg.add(s2));
+
+        List<DummyVod> alts = agg.alternativesFor(fast);
+        assertEquals(3, alts.size());
+        assertEquals("fast4k", alts.get(0).sourceKey);
+        assertEquals("mid", alts.get(1).sourceKey);
+        assertEquals("slow", alts.get(2).sourceKey);
+
+        // Season 2 stays strictly isolated from Season 1 alternatives.
+        List<DummyVod> s2Alts = agg.alternativesFor(s2);
+        assertEquals(1, s2Alts.size());
+        assertEquals("40", s2Alts.get(0).id);
+    }
 }

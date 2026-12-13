@@ -25,6 +25,21 @@ public class WorkKeyAndRouteProgressTest {
     }
 
     @Test
+    public void baseSearchQueryStripsSeasonMarkerWhileKeepingDistinctWorkKeys() {
+        assertEquals("绝命毒师", WorkKey.baseSearchQuery("绝命毒师 第一季"));
+        assertEquals("绝命毒师", WorkKey.baseSearchQuery("绝命毒师第1季 HD"));
+        assertEquals("权力的游戏", WorkKey.baseSearchQuery("权力的游戏 Season 8"));
+        assertEquals("星际穿越", WorkKey.baseSearchQuery("星际穿越 4K"));
+        assertEquals("第一季", WorkKey.baseSearchQuery("第一季"));
+        assertNotEquals(
+                WorkKey.of("绝命毒师 第一季", "s1", "1"),
+                WorkKey.of("绝命毒师 第二季", "s2", "2"));
+        assertEquals(
+                WorkKey.of("绝命毒师 第一季", "s1", "1"),
+                WorkKey.of("绝命毒师第1季", "s2", "2"));
+    }
+
+    @Test
     public void episodeKeyRoundTripsThroughEncodeDecode() {
         EpisodeKey original = new EpisodeKey("title:breakingbad", "siteA", "123", "HD线路", 4);
         EpisodeKey decoded = EpisodeKey.decode(original.encode());

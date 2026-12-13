@@ -109,6 +109,16 @@ public final class SearchSessionController {
         return gate.token();
     }
 
+    /**
+     * Returns all cross-site candidate videos aggregated into the same title group as {@code video}.
+     */
+    public List<Movie.Video> getMatchedAlternatives(Movie.Video video) {
+        if (video == null) return Collections.emptyList();
+        SearchAggregator<Movie.Video> agg = this.aggregator;
+        if (agg == null) return Collections.singletonList(video);
+        return agg.alternativesFor(video);
+    }
+
     public boolean accepts(long requestId) {
         return gate.accepts(requestId);
     }

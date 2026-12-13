@@ -167,6 +167,52 @@ public final class SearchAggregator<T> {
         return result;
     }
 
+    /**
+     * Returns all ranked candidate items belonging to the same aggregated title group as {@code item}.
+     */
+    public synchronized List<T> alternativesFor(T item) {
+        if (item == null) return Collections.emptyList();
+        String sourceKey = adapter.sourceKey(item);
+        String vodId = adapter.vodId(item);
+        Bucket<T> matched = null;
+        for (Bucket<T> bucket : allBuckets) {
+            for (T existing : bucket.items) {
+                if (safeEquals(adapter.sourceKey(existing), sourceKey)
+                        && safeEquals(adapter.vodId(existing), vodId)) {
+                    matched = bucket;
+                    break;
+                }
+            }
+            if (matched != null) break;
+        }
+        if (matched == null) {
+            String title = adapter.title(item);
+            String norm = TitleNormalizer.normalize(title);
+            if (norm.length() == 0) norm = title == null ? "" : title.trim();
+            List<Bucket<T>> candidates = bucketsByNorm.get(norm);
+            if (candidates != null && !candidates.isEmpty()) {
+                int validYear = adapter.year(item) > 1900 ? adapter.year(item) : 0;
+                for (Bucket<T> candidate : candidates) {
+                    if (validYear == 0 || candidate.knownYear == 0 || candidate.knownYear == validYear) {
+                        matched = candidate;
+                        break;
+                    }
+                }
+            }
+        }
+        if (matched == null || matched.items.isEmpty()) {
+            return Collections.singletonList(item);
+        }
+        List<T> items = new ArrayList<>(matched.items);
+        Collections.sort(items, new Comparator<T>() {
+            @Override
+            public int compare(T a, T b) {
+                return Double.compare(itemRank(b), itemRank(a));
+            }
+        });
+        return Collections.unmodifiableList(items);
+    }
+
     public synchronized void clear() {
         bucketsByNorm.clear();
         allBuckets.clear();

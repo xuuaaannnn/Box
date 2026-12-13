@@ -74,7 +74,8 @@ public class HomeActivity extends BaseActivity {
     private String lastBackdropUrl = "";
     private Runnable pendingBackdropRunnable;
     private LinearLayout contentLayout;
-    private ImageView tvFind;
+    private View tvFind;
+    private ImageView ivFindIcon;
     private ImageView tvMenu;
     private TextView tvDate;
     private TvRecyclerView mGridView;
@@ -131,6 +132,7 @@ public class HomeActivity extends BaseActivity {
     private void initView() {
         this.ivHomeBackdrop = findViewById(R.id.ivHomeBackdrop);
         this.tvFind = findViewById(R.id.tvFind);
+        this.ivFindIcon = findViewById(R.id.ivFindIcon);
         this.tvMenu = findViewById(R.id.tvMenu);
         this.tvDate = findViewById(R.id.tvDate);
         this.contentLayout = findViewById(R.id.contentLayout);
@@ -230,7 +232,16 @@ public class HomeActivity extends BaseActivity {
                 if (hasFocus) lastAt = now;
             }
         };
-        tvFind.setOnFocusChangeListener(topPillFocus);
+        if (ivFindIcon != null) {
+            ivFindIcon.setColorFilter(getResources().getColor(R.color.cinema_text_secondary));
+        }
+        tvFind.setOnFocusChangeListener((v, hasFocus) -> {
+            topPillFocus.onFocusChange(v, hasFocus);
+            if (ivFindIcon != null) {
+                ivFindIcon.setColorFilter(getResources().getColor(
+                        hasFocus ? R.color.cinema_text_on_light : R.color.cinema_text_secondary));
+            }
+        });
         tvMenu.setOnFocusChangeListener(topPillFocus);
 
         tvFind.setOnClickListener(view -> {
@@ -583,6 +594,11 @@ public class HomeActivity extends BaseActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getKeyCode() == KeyEvent.KEYCODE_SEARCH) {
+            jumpActivity(SearchActivity.class);
+            return true;
+        }
         return super.dispatchKeyEvent(event);
     }
 

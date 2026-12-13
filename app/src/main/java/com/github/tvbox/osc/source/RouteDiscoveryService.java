@@ -11,8 +11,10 @@ import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.core.history.WorkKey;
 import com.github.tvbox.osc.core.vod.RouteRanker;
+import com.github.tvbox.osc.core.vod.RouteSeed;
 import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.network.HttpClientFactory;
+import com.github.tvbox.osc.util.PlaybackResourceGuard;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SearchSessionController;
 import com.github.tvbox.osc.util.SourceHealthManager;
@@ -29,9 +31,12 @@ import java.util.Set;
  * and route-switch rollback state on behalf of DetailActivity.
  */
 public final class RouteDiscoveryService {
-    public static final int MAX_DYNAMIC_ROUTES = 12;
-    private static final int MAX_ROUTE_PROBE_SOURCES = 24;
+    public static final int MAX_DYNAMIC_ROUTES = 30;
+    private static final int MAX_ROUTE_PROBE_SOURCES = 40;
+    private static final int SEEDED_SUFFICIENT_THRESHOLD = 12;
     private static final long PREVIEW_PRIORITY_DELAY_MS = 800L;
+    private static final long POST_FIRST_FRAME_DELAY_MS = 250L;
+    private static final long EXCLUSIVE_FALLBACK_TIMEOUT_MS = 6_000L;
 
     public interface ProbeLauncher {
         void launchProbe(String sourceKey, String query, long requestId);
@@ -41,17 +46,56 @@ public final class RouteDiscoveryService {
         void onRoutesUpdated(List<VodInfo.VodSeriesFlag> rankedRoutes, int selectedIndex);
     }
 
+    private static final class PendingProbe {
+        final String rawTitle;
+        final String currentSourceKey;
+        final String currentVodId;
+        final ProbeLauncher launcher;
+        final Listener listener;
+
+        PendingProbe(String rawTitle, String currentSourceKey, String currentVodId,
+                     ProbeLauncher launcher, Listener listener) {
+            this.rawTitle = rawTitle;
+            this.currentSourceKey = currentSourceKey;
+            this.currentVodId = currentVodId;
+            this.launcher = launcher;
+            this.listener = listener;
+        }
+    }
+
     private final SearchSessionController probeController =
             new SearchSessionController("detail-search", "route_probe", false);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<VodInfo.VodSeriesFlag> routes = new ArrayList<>();
     private final Set<String> discoveredSourceKeys = new HashSet<>();
+    private final Set<String> discoveredRouteIds = new HashSet<>();
+    private final List<RouteSeed> pendingSeeds = new ArrayList<>();
 
     private Runnable delayedDiscoveryTask;
+    private Runnable exclusiveFallbackTask;
+    private PendingProbe awaitingPlaybackProbe;
     private String activeWorkKey = "";
+    private int lastSeededAppliedCount = 0;
     private boolean routeSwitchInFlight = false;
     private int pendingRouteIndex = -1;
     private int pendingResumeEpisodeIndex = -1;
+
+    private final PlaybackResourceGuard.BackgroundListener exclusiveListener = exclusive -> {
+        if (!exclusive) {
+            mainHandler.post(this::onPlaybackReadyForProbe);
+        }
+    };
+
+    public RouteDiscoveryService() {
+        PlaybackResourceGuard.addBackgroundListener(exclusiveListener);
+    }
+
+    public void setSeededRoutes(List<RouteSeed> seeds) {
+        pendingSeeds.clear();
+        if (seeds != null && !seeds.isEmpty()) {
+            pendingSeeds.addAll(seeds);
+        }
+    }
 
     public List<VodInfo.VodSeriesFlag> routes() {
         return Collections.unmodifiableList(routes);
@@ -132,8 +176,13 @@ public final class RouteDiscoveryService {
         clearSwitchState();
         routes.clear();
         discoveredSourceKeys.clear();
+        discoveredRouteIds.clear();
+        lastSeededAppliedCount = 0;
         if (!TextUtils.isEmpty(sourceKey)) {
             discoveredSourceKeys.add(sourceKey);
+            if (!TextUtils.isEmpty(vodId)) {
+                discoveredRouteIds.add(routeIdentity(sourceKey, vodId));
+            }
         }
         if (vodInfo.seriesFlags != null) {
             for (int i = 0; i < vodInfo.seriesFlags.size(); i++) {
@@ -145,7 +194,32 @@ public final class RouteDiscoveryService {
                 flag.selected = TextUtils.equals(flag.name, vodInfo.playFlag);
                 routes.add(flag);
             }
-            // Pin currently selected/preferred route at slot 0 ("线路 1") and rank sibling local routes.
+        }
+        if (!pendingSeeds.isEmpty()) {
+            for (RouteSeed seed : pendingSeeds) {
+                if (routes.size() >= MAX_DYNAMIC_ROUTES) break;
+                if (seed == null || !seed.isValid()) continue;
+                if (!TextUtils.isEmpty(seed.title)
+                        && !activeWorkKey.equals(WorkKey.of(seed.title, seed.sourceKey, seed.vodId))) {
+                    continue;
+                }
+                if (!discoveredRouteIds.add(seed.identityKey())) {
+                    continue;
+                }
+                discoveredSourceKeys.add(seed.sourceKey);
+                VodInfo.VodSeriesFlag route = new VodInfo.VodSeriesFlag("");
+                route.remoteSourceKey = seed.sourceKey;
+                route.remoteVodId = seed.vodId;
+                route.routeNote = seed.note;
+                route.qualityBadge = RouteRanker.extractQualityBadge(seed.note, "");
+                route.selected = false;
+                routes.add(route);
+                lastSeededAppliedCount++;
+            }
+            pendingSeeds.clear();
+        }
+        // Pin currently selected/preferred route at slot 0 ("线路 1") and rank sibling & seeded routes.
+        if (!routes.isEmpty()) {
             selectedIndex = rerankKeepingSelectedPinned();
         }
         return selectedIndex;
@@ -175,21 +249,52 @@ public final class RouteDiscoveryService {
                                   boolean delayForPreview, ProbeLauncher launcher, Listener listener) {
         cancelDelayedTask();
         if (TextUtils.isEmpty(rawTitle) || routes.size() >= MAX_DYNAMIC_ROUTES) return;
+        if (lastSeededAppliedCount >= SEEDED_SUFFICIENT_THRESHOLD) return;
+        PendingProbe probe = new PendingProbe(rawTitle, currentSourceKey, currentVodId, launcher, listener);
         if (!delayForPreview) {
-            startDiscovery(rawTitle, currentSourceKey, currentVodId, launcher, listener);
+            startDiscovery(probe);
+            return;
+        }
+        if (PlaybackResourceGuard.isExclusive()) {
+            // Defer spider & HTTP probing until first frame leaves playback-exclusive mode,
+            // preventing Type-3 JAR spider probes from being silently dropped at 800ms.
+            awaitingPlaybackProbe = probe;
+            exclusiveFallbackTask = () -> {
+                exclusiveFallbackTask = null;
+                PendingProbe fallback = awaitingPlaybackProbe;
+                awaitingPlaybackProbe = null;
+                if (fallback != null) {
+                    startDiscovery(fallback);
+                }
+            };
+            mainHandler.postDelayed(exclusiveFallbackTask, EXCLUSIVE_FALLBACK_TIMEOUT_MS);
             return;
         }
         delayedDiscoveryTask = () -> {
             delayedDiscoveryTask = null;
-            startDiscovery(rawTitle, currentSourceKey, currentVodId, launcher, listener);
+            startDiscovery(probe);
         };
         mainHandler.postDelayed(delayedDiscoveryTask, PREVIEW_PRIORITY_DELAY_MS);
     }
 
-    private void startDiscovery(String rawTitle, String currentSourceKey, String currentVodId,
-                                ProbeLauncher launcher, Listener listener) {
-        if (TextUtils.isEmpty(rawTitle) || routes.size() >= MAX_DYNAMIC_ROUTES) return;
-        String queryTitle = WorkKey.cleanTitle(rawTitle);
+    private void onPlaybackReadyForProbe() {
+        final PendingProbe probe = awaitingPlaybackProbe;
+        if (probe == null) return;
+        awaitingPlaybackProbe = null;
+        if (exclusiveFallbackTask != null) {
+            mainHandler.removeCallbacks(exclusiveFallbackTask);
+            exclusiveFallbackTask = null;
+        }
+        delayedDiscoveryTask = () -> {
+            delayedDiscoveryTask = null;
+            startDiscovery(probe);
+        };
+        mainHandler.postDelayed(delayedDiscoveryTask, POST_FIRST_FRAME_DELAY_MS);
+    }
+
+    private void startDiscovery(PendingProbe probe) {
+        if (probe == null || TextUtils.isEmpty(probe.rawTitle) || routes.size() >= MAX_DYNAMIC_ROUTES) return;
+        String queryTitle = WorkKey.baseSearchQuery(probe.rawTitle);
         if (TextUtils.isEmpty(queryTitle)) return;
 
         HashMap<String, String> checkedSources = SearchHelper.getSourcesForSearch();
@@ -209,22 +314,22 @@ public final class RouteDiscoveryService {
         }
         if (probeKeys.isEmpty()) return;
 
-        probeController.start(queryTitle, probeKeys, false, false, currentSourceKey, currentVodId,
-                launcher::launchProbe,
+        probeController.start(queryTitle, probeKeys, false, false, probe.currentSourceKey, probe.currentVodId,
+                probe.launcher::launchProbe,
                 new SearchSessionController.ResultListener() {
                     @Override
                     public void onValidSourceItems(List<Movie.Video> validItems) {
-                        appendAndRank(validItems, listener);
+                        appendAndRank(validItems, probe.listener);
                     }
 
                     @Override
                     public void onInitialFlush(List<Movie.Video> rankedBatch) {
-                        appendAndRank(rankedBatch, listener);
+                        appendAndRank(rankedBatch, probe.listener);
                     }
 
                     @Override
                     public void onLateAppend(List<Movie.Video> additionalItems) {
-                        appendAndRank(additionalItems, listener);
+                        appendAndRank(additionalItems, probe.listener);
                     }
 
                     @Override
@@ -245,9 +350,10 @@ public final class RouteDiscoveryService {
             if (!activeWorkKey.equals(WorkKey.of(item.name, item.sourceKey, item.id))) {
                 continue;
             }
-            if (!discoveredSourceKeys.add(item.sourceKey)) {
+            if (!discoveredRouteIds.add(routeIdentity(item.sourceKey, item.id))) {
                 continue;
             }
+            discoveredSourceKeys.add(item.sourceKey);
             VodInfo.VodSeriesFlag route = new VodInfo.VodSeriesFlag("");
             route.remoteSourceKey = item.sourceKey;
             route.remoteVodId = item.id;
@@ -263,6 +369,10 @@ public final class RouteDiscoveryService {
                 listener.onRoutesUpdated(new ArrayList<>(routes), selectedIdx);
             }
         }
+    }
+
+    private static String routeIdentity(String sourceKey, String vodId) {
+        return (sourceKey == null ? "" : sourceKey) + "\u0000" + (vodId == null ? "" : vodId);
     }
 
     private int rerankKeepingSelectedPinned() {
@@ -311,7 +421,9 @@ public final class RouteDiscoveryService {
     }
 
     public void destroy() {
+        PlaybackResourceGuard.removeBackgroundListener(exclusiveListener);
         cancelDelayedTask();
+        pendingSeeds.clear();
         probeController.destroy();
         if (AppGraph.isInitialized()) {
             HttpClientFactory.cancelTag(AppGraph.get().http().searchClient(), "route_probe");
@@ -319,9 +431,14 @@ public final class RouteDiscoveryService {
     }
 
     private void cancelDelayedTask() {
+        awaitingPlaybackProbe = null;
         if (delayedDiscoveryTask != null) {
             mainHandler.removeCallbacks(delayedDiscoveryTask);
             delayedDiscoveryTask = null;
+        }
+        if (exclusiveFallbackTask != null) {
+            mainHandler.removeCallbacks(exclusiveFallbackTask);
+            exclusiveFallbackTask = null;
         }
     }
 }
