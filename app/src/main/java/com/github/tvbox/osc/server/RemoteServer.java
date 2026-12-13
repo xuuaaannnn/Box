@@ -21,8 +21,10 @@ import com.github.tvbox.osc.core.playback.SegmentRequest;
 import com.github.tvbox.osc.core.proxy.PathConfinement;
 import com.github.tvbox.osc.core.proxy.ProxyAdmissionController;
 import com.github.tvbox.osc.core.proxy.WarmSegmentCache;
+import com.github.tvbox.osc.di.AppGraph;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.LowEndProfile;
+import com.github.tvbox.osc.util.M3U8;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.PlaybackTrace;
 import com.google.gson.Gson;
@@ -35,11 +37,14 @@ import org.json.JSONObject;
 
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
@@ -395,8 +400,15 @@ public class RemoteServer extends NanoHTTPD {
 
     public static PlaylistEntry putM3u8Session(PlaybackGeneration generation, String content,
                                                Map<String, String> headers, Map<String, String> segmentTargets) {
+        return putM3u8Session(generation, content, headers, segmentTargets, "", false);
+    }
+
+    public static PlaylistEntry putM3u8Session(PlaybackGeneration generation, String content,
+                                               Map<String, String> headers, Map<String, String> segmentTargets,
+                                               String sourceKey, boolean preserveTimeline) {
         if (generation == null || content == null || segmentTargets == null) return null;
-        return PLAYBACK_SESSIONS.putIfActive(generation, content, new HeaderSnapshot(headers), segmentTargets);
+        return PLAYBACK_SESSIONS.putIfActive(generation, content, new HeaderSnapshot(headers),
+                segmentTargets, sourceKey, preserveTimeline);
     }
 
     public static void removeM3u8Session(PlaybackGeneration generation) {
@@ -440,9 +452,17 @@ public class RemoteServer extends NanoHTTPD {
 
         InputStream upstreamStream = result.stream();
         try {
-            String mime = result.contentType() == null ? mimeForUrl(url) : result.contentType();
+            String effectiveUrl = result.finalUrl() != null && result.finalUrl().length() > 0 ? result.finalUrl() : url;
+            String mime = result.contentType() == null ? mimeForUrl(effectiveUrl) : result.contentType();
             long contentLength = result.contentLength();
             Response.IStatus status = statusForCode(result.statusCode());
+            String rangeHeader = session.getHeaders().get("range");
+            boolean noRange = rangeHeader == null || rangeHeader.trim().isEmpty();
+            if (noRange && result.statusCode() == 200
+                    && contentLength <= M3U8.MAX_PURIFY_CHARS
+                    && M3U8.isPlaylistResponse(effectiveUrl, mime)) {
+                return servePurifiedSubPlaylist(entry, traceSessionId, effectiveUrl, mime, upstreamStream, result);
+            }
             Response response = contentLength >= 0
                     ? NanoHTTPD.newFixedLengthResponse(status, mime, upstreamStream, contentLength)
                     : NanoHTTPD.newChunkedResponse(status, mime, upstreamStream);
@@ -465,6 +485,76 @@ public class RemoteServer extends NanoHTTPD {
                     "err=" + adapterError.getClass().getSimpleName());
             return NanoHTTPD.newFixedLengthResponse(HTTP_BAD_GATEWAY, NanoHTTPD.MIME_PLAINTEXT, "proxy error");
         }
+    }
+
+    /**
+     * Recursively purifies and rewrites child/variant HLS sub-playlists fetched through the local
+     * opaque proxy so multi-bitrate master playlists and nested manifests receive full ad filtering.
+     */
+    private Response servePurifiedSubPlaylist(PlaylistEntry entry, String traceSessionId,
+                                              String effectiveUrl, String originalMime,
+                                              InputStream upstreamStream, M3u8ProxyEngine.Result result) throws IOException {
+        byte[] rawBytes;
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream(8192);
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = upstreamStream.read(buf)) != -1) {
+                total += read;
+                if (total > M3U8.MAX_PURIFY_CHARS) {
+                    throw new IOException("sub-playlist exceeds max size");
+                }
+                out.write(buf, 0, read);
+            }
+            rawBytes = out.toByteArray();
+        } finally {
+            try {
+                upstreamStream.close();
+            } catch (IOException ignored) {
+                // Best-effort close after bounded read.
+            }
+        }
+        String rawText = new String(rawBytes, StandardCharsets.UTF_8);
+        if (!M3U8.isM3u8Content(rawText)) {
+            Response passthrough = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, originalMime,
+                    new ByteArrayInputStream(rawBytes), rawBytes.length);
+            passthrough.addHeader("X-Proxy-Elapsed", String.valueOf(result.elapsedMs()));
+            passthrough.addHeader("Cache-Control", "no-store");
+            return passthrough;
+        }
+        String subBaseUrl = baseUrlOf(effectiveUrl);
+        boolean preserve = entry.preserveTimeline() || M3U8.hasSynchronizedTracks(rawText);
+        boolean purifyOn = !AppGraph.isInitialized() || AppGraph.get().settings().playback().adPurifyEnabled;
+        String effectivePlaylist = rawText;
+        if (!preserve && purifyOn) {
+            M3U8.PurifyOutcome outcome = M3U8.purifyDetailed(subBaseUrl, rawText, entry.sourceKey());
+            PlaybackTrace.event(traceSessionId, "M3U8_SUB_PURIFY_RESULT",
+                    "mode=" + outcome.mode + " ads=" + outcome.adCount + " ms=" + outcome.costMs);
+            if (outcome.content != null) {
+                effectivePlaylist = outcome.content;
+            }
+        }
+        String proxyBase = "http://127.0.0.1:" + RemoteServer.serverPort
+                + "/m3u8-proxy/" + traceSessionId + "/";
+        String rewritten = M3U8.resolveAndProxyAll(subBaseUrl, effectivePlaylist, upstream -> {
+            String id = UUID.randomUUID().toString();
+            return entry.registerDynamicTarget(id, upstream) ? (proxyBase + id) : upstream;
+        });
+        byte[] body = rewritten.getBytes(StandardCharsets.UTF_8);
+        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK,
+                "application/vnd.apple.mpegurl", new ByteArrayInputStream(body), body.length);
+        response.addHeader("X-Proxy-Elapsed", String.valueOf(result.elapsedMs()));
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    }
+
+    private static String baseUrlOf(String url) {
+        if (url == null) return "";
+        int q = url.indexOf('?');
+        String withoutQuery = q >= 0 ? url.substring(0, q) : url;
+        int lastSlash = withoutQuery.lastIndexOf('/');
+        return lastSlash >= 0 ? withoutQuery.substring(0, lastSlash + 1) : withoutQuery;
     }
 
     private Response.IStatus statusForCode(int code) {
@@ -533,6 +623,9 @@ public class RemoteServer extends NanoHTTPD {
             return body == null ? null : new OkHttpBody(body);
         }
         @Override public String header(String name) { return response.header(name); }
+        @Override public String finalUrl() {
+            return response.request() == null ? null : response.request().url().toString();
+        }
         @Override public void close() { response.close(); }
     }
 

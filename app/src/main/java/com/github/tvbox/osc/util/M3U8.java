@@ -126,11 +126,12 @@ public class M3U8 {
         long start = System.currentTimeMillis();
         if (m3u8content == null || m3u8content.length() == 0) return PurifyOutcome.of(null, "none", 0, start);
         if (m3u8content.length() > MAX_PURIFY_CHARS) return PurifyOutcome.skipped(m3u8content.length());
-        if (!m3u8content.startsWith("#EXTM3U")) return PurifyOutcome.of(null, "none", 0, start);
+        String trimmedContent = stripBomAndLeadingWhitespace(m3u8content);
+        if (!trimmedContent.startsWith("#EXTM3U")) return PurifyOutcome.of(null, "none", 0, start);
         try {
-            boolean uniformCrlf = isUniformCrlf(m3u8content);
+            boolean uniformCrlf = isUniformCrlf(trimmedContent);
             String lineSplit = uniformCrlf ? "\r\n" : "\n";
-            String normalized = normalizeLineEndings(m3u8content);
+            String normalized = normalizeLineEndings(trimmedContent);
             // 仅在确有删除时交付绝对化结果；无广告仍由上面的 null 契约逐字节透传原文。
             String resolved = resolveAll(tsUrlPre, normalized);
 
@@ -662,6 +663,50 @@ public class M3U8 {
         }
     }
 
+    public static String stripBomAndLeadingWhitespace(String content) {
+        return M3u8EvidenceFilter.stripBomAndLeadingWhitespace(content);
+    }
+
+    public static boolean isM3u8Content(String content) {
+        return stripBomAndLeadingWhitespace(content).startsWith("#EXTM3U");
+    }
+
+    public static boolean isPlaylistResponse(String url, String contentType) {
+        if (isM3u8Like(url)) return true;
+        if (contentType == null || contentType.length() == 0) return false;
+        String lower = contentType.toLowerCase(Locale.US);
+        return lower.contains("mpegurl");
+    }
+
+    public static boolean hasSynchronizedTracks(String content) {
+        if (content == null || content.length() == 0) return false;
+        String[] lines = normalizeLineEndings(stripBomAndLeadingWhitespace(content)).split("\\n");
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.startsWith("#EXT-X-MEDIA:")
+                    && (line.contains("TYPE=AUDIO") || line.contains("TYPE=SUBTITLES"))
+                    && line.contains("URI=\"")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isDirectNonHlsMediaUrl(String url) {
+        if (url == null || url.length() == 0) return false;
+        String lower = url.toLowerCase(Locale.US);
+        int q = lower.indexOf('?');
+        int h = lower.indexOf('#');
+        int end = lower.length();
+        if (q >= 0 && q < end) end = q;
+        if (h >= 0 && h < end) end = h;
+        String path = lower.substring(0, end);
+        return path.endsWith(".mp4") || path.endsWith(".mkv") || path.endsWith(".avi")
+                || path.endsWith(".flv") || path.endsWith(".mov") || path.endsWith(".webm")
+                || path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp3")
+                || path.endsWith(".aac") || path.endsWith(".flac") || path.endsWith(".mpd");
+    }
+
     public static boolean isM3u8Like(String url) {
         if (url == null || url.length() == 0) return false;
         String lower = url.toLowerCase(Locale.US);
@@ -702,6 +747,20 @@ public class M3U8 {
      * Public two-pass APIs remain unchanged for compatibility and differential testing.
      */
     public static String resolveAndProxySegments(String base, String m3u8Content, SegmentMapper mapper) {
+        return resolveAndProxyInternal(base, m3u8Content, mapper, false);
+    }
+
+    /**
+     * Resolves and proxies ALL upstream HTTP(S) targets including nested/variant child {@code .m3u8}
+     * playlists so multi-bitrate master manifests and multi-hop playlists are recursively purified
+     * when served through the local opaque proxy.
+     */
+    public static String resolveAndProxyAll(String base, String m3u8Content, SegmentMapper mapper) {
+        return resolveAndProxyInternal(base, stripBomAndLeadingWhitespace(m3u8Content), mapper, true);
+    }
+
+    private static String resolveAndProxyInternal(String base, String m3u8Content,
+                                                  SegmentMapper mapper, boolean includeSubPlaylists) {
         if (m3u8Content == null || m3u8Content.length() == 0) return m3u8Content;
         if (mapper == null) throw new IllegalArgumentException("mapper == null");
         String lineSplit = isUniformCrlf(m3u8Content) ? "\r\n" : "\n";
@@ -709,28 +768,37 @@ public class M3U8 {
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
             if (base != null && base.length() > 0 && shouldResolve(line)) line = resolve(base, line);
-            lines[i] = proxyLine(mapper, line);
+            lines[i] = proxyLine(mapper, line, includeSubPlaylists);
         }
         return joinLines(lines, lineSplit);
     }
 
     private static String proxyLine(SegmentMapper mapper, String line) {
+        return proxyLine(mapper, line, false);
+    }
+
+    private static String proxyLine(SegmentMapper mapper, String line, boolean includeSubPlaylists) {
         if (line.startsWith("#")) {
             Matcher matcher = REGEX_URI.matcher(line);
             String value = matcher.find() ? matcher.group(1) : null;
-            if (value == null || !isProxyableMedia(value)) return line;
+            if (value == null || !isProxyableTarget(value, includeSubPlaylists)) return line;
             String mapped = mapper.map(value);
             return mapped == null || mapped.length() == 0 ? line : line.replace(value, mapped);
         }
-        if (!isProxyableMedia(line)) return line;
+        if (!isProxyableTarget(line, includeSubPlaylists)) return line;
         String mapped = mapper.map(line);
         return mapped == null || mapped.length() == 0 ? line : mapped;
     }
 
-    private static boolean isProxyableMedia(String url) {
+    private static boolean isProxyableTarget(String url, boolean includeSubPlaylists) {
         if (url == null || url.length() == 0 || url.startsWith("data:")) return false;
         String lower = url.toLowerCase(Locale.US);
-        return lower.startsWith("http") && !lower.contains(".m3u8");
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false;
+        return includeSubPlaylists || !lower.contains(".m3u8");
+    }
+
+    private static boolean isProxyableMedia(String url) {
+        return isProxyableTarget(url, false);
     }
 
     private static String proxyUrl(String proxyBase, String url) {

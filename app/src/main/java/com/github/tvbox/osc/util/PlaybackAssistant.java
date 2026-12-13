@@ -119,14 +119,28 @@ public final class PlaybackAssistant {
     /**
      * Reads up to {@code maxBytes} from an OkHttp response body as UTF-8, preventing unbounded
      * memory allocation on malformed or oversized playlists.
+     * When {@code requirePlaylistHeader} is true (for extensionless dynamic URLs), immediately
+     * rejects obvious binary media responses without reading the body.
      */
     public static String readBoundedString(Response response, int maxBytes) throws IOException {
+        return readBoundedPlaylistString(response, maxBytes, false);
+    }
+
+    public static String readBoundedPlaylistString(Response response, int maxBytes,
+                                                   boolean requirePlaylistHeader) throws IOException {
         if (response == null || response.body() == null) {
             throw new IOException("empty m3u8 response");
         }
         ResponseBody body = response.body();
+        String ct = body.contentType() == null ? response.header("Content-Type") : body.contentType().toString();
+        if (requirePlaylistHeader && !isCandidatePlaylistContentType(ct)) {
+            body.close();
+            return "";
+        }
         long declared = body.contentLength();
         if (declared > maxBytes) {
+            body.close();
+            if (requirePlaylistHeader) return "";
             throw new IOException("m3u8 exceeds max bytes: " + declared);
         }
         InputStream in = body.byteStream();
@@ -136,7 +150,15 @@ public final class PlaybackAssistant {
             byte[] buf = new byte[8192];
             int total = 0;
             int read;
+            boolean checkedHeader = !requirePlaylistHeader;
             while ((read = in.read(buf)) != -1) {
+                if (!checkedHeader) {
+                    checkedHeader = true;
+                    String head = new String(buf, 0, Math.min(read, 64), StandardCharsets.UTF_8);
+                    if (!M3U8.isM3u8Content(head)) {
+                        return "";
+                    }
+                }
                 total += read;
                 if (total > maxBytes) {
                     throw new IOException("m3u8 stream exceeds max bytes");
@@ -147,6 +169,13 @@ public final class PlaybackAssistant {
         } finally {
             try { in.close(); } catch (IOException ignored) { /* best effort close */ }
         }
+    }
+
+    private static boolean isCandidatePlaylistContentType(String ct) {
+        if (ct == null || ct.trim().isEmpty()) return true;
+        String lower = ct.toLowerCase(java.util.Locale.US);
+        return lower.contains("mpegurl") || lower.contains("text/plain")
+                || lower.contains("application/octet-stream") || lower.contains("text/html");
     }
 
     /**
@@ -195,9 +224,10 @@ public final class PlaybackAssistant {
                 try {
                     if (!resp.isSuccessful()) return;
                     String content = readBoundedString(resp, M3U8.MAX_PURIFY_CHARS);
-                    if (!content.startsWith("#EXTM3U")) return;
-                    int lastSlash = next.url.lastIndexOf('/');
-                    String base = lastSlash > 0 ? next.url.substring(0, lastSlash + 1) : next.url;
+                    if (!M3U8.isM3u8Content(content)) return;
+                    String finalNextUrl = resp.request().url().toString();
+                    int lastSlash = finalNextUrl.lastIndexOf('/');
+                    String base = lastSlash > 0 ? finalNextUrl.substring(0, lastSlash + 1) : finalNextUrl;
                     M3U8.PurifyOutcome outcome = M3U8.purifyDetailed(base, content, sourceKey);
                     String resolved = outcome.content != null ? outcome.content : M3U8.resolveAll(base, content);
                     String firstSeg = M3U8.firstMediaSegmentUrl(resolved);

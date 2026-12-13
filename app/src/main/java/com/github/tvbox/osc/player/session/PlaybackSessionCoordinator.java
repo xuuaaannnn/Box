@@ -330,13 +330,17 @@ public final class PlaybackSessionCoordinator {
 
     /**
      * Unified HLS fetch -> single-variant forward hop -> bounded read -> 5-tier ad purify ->
-     * warm first segment -> local opaque proxy registration pipeline.
+     * warm first segment -> local opaque proxy registration pipeline (including recursive sub-playlists).
      */
     public void prepareAndPlayUrl(final String expectedSessionId, final PlaybackGeneration generation,
                                   final String url, final HashMap<String, String> upstreamHeaders) {
         if (generation == null || !host.isSessionActive(expectedSessionId)) return;
+        boolean adPurifyOn = AppGraph.get().settings().playback().adPurifyEnabled;
         boolean m3u8Like = url.contains("://127.0.0.1/") || M3U8.isM3u8Like(url);
-        if (!m3u8Like || !AppGraph.get().settings().playback().adPurifyEnabled) {
+        boolean dynamicHttpCandidate = !m3u8Like
+                && (url.startsWith("http://") || url.startsWith("https://"))
+                && !M3U8.isDirectNonHlsMediaUrl(url);
+        if ((!m3u8Like && !dynamicHttpCandidate) || !adPurifyOn) {
             host.onPlayReadyUrl(expectedSessionId, url, upstreamHeaders);
             return;
         }
@@ -349,36 +353,44 @@ public final class PlaybackSessionCoordinator {
         }
         PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_START", "url=" + PlaybackTrace.type(url));
         final long fetchStart = System.currentTimeMillis();
-        OkGo.<String>get(url)
+        final boolean probeHeaderFirst = dynamicHttpCandidate;
+        OkGo.<FetchedPlaylist>get(url)
                 .tag("m3u8-1:" + expectedSessionId)
                 .headers(hheaders)
-                .execute(new AbsCallback<String>() {
+                .execute(new AbsCallback<FetchedPlaylist>() {
                     @Override
-                    public void onSuccess(Response<String> response) {
+                    public void onSuccess(Response<FetchedPlaylist> response) {
                         if (!host.isSessionActive(expectedSessionId)) return;
-                        String content = response.body();
+                        FetchedPlaylist fetched = response.body();
+                        String content = fetched == null ? null : fetched.content;
+                        String effectiveUrl = (fetched != null && fetched.finalUrl != null && !fetched.finalUrl.isEmpty())
+                                ? fetched.finalUrl : url;
                         PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_DONE",
                                 "bytes=" + (content == null ? -1 : content.length())
                                         + " ms=" + (System.currentTimeMillis() - fetchStart));
-                        if (content == null || !content.startsWith("#EXTM3U")) {
+                        if (!M3U8.isM3u8Content(content)) {
                             host.onPlayReadyUrl(expectedSessionId, url, upstreamHeaders);
                             return;
                         }
-                        String forwardUrl = extractSingleVariantForwardUrl(url, content);
+                        String cleanContent = M3U8.stripBomAndLeadingWhitespace(content);
+                        String forwardUrl = extractSingleVariantForwardUrl(effectiveUrl, cleanContent);
                         if (forwardUrl.length() == 0) {
-                            submitPurifyAndProxy(expectedSessionId, generation, url, content, upstreamHeaders);
+                            submitPurifyAndProxy(expectedSessionId, generation, effectiveUrl, cleanContent, upstreamHeaders);
                             return;
                         }
                         fetchForwardHop(expectedSessionId, generation, url, forwardUrl, hheaders, upstreamHeaders);
                     }
 
                     @Override
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                        return PlaybackAssistant.readBoundedString(response, M3U8.MAX_PURIFY_CHARS);
+                    public FetchedPlaylist convertResponse(okhttp3.Response response) throws Throwable {
+                        String body = PlaybackAssistant.readBoundedPlaylistString(
+                                response, M3U8.MAX_PURIFY_CHARS, probeHeaderFirst);
+                        String finalUrl = response.request() == null ? url : response.request().url().toString();
+                        return new FetchedPlaylist(body, finalUrl);
                     }
 
                     @Override
-                    public void onError(Response<String> response) {
+                    public void onError(Response<FetchedPlaylist> response) {
                         super.onError(response);
                         if (!host.isSessionActive(expectedSessionId)) return;
                         PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_FAIL", "");
@@ -405,32 +417,38 @@ public final class PlaybackSessionCoordinator {
         PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_START",
                 "url=" + PlaybackTrace.type(forwardUrl) + " hop=forward");
         final long forwardFetchStart = System.currentTimeMillis();
-        OkGo.<String>get(forwardUrl)
+        OkGo.<FetchedPlaylist>get(forwardUrl)
                 .tag("m3u8-2:" + expectedSessionId)
                 .headers(hheaders)
-                .execute(new AbsCallback<String>() {
+                .execute(new AbsCallback<FetchedPlaylist>() {
                     @Override
-                    public void onSuccess(Response<String> response) {
+                    public void onSuccess(Response<FetchedPlaylist> response) {
                         if (!host.isSessionActive(expectedSessionId)) return;
-                        String content = response.body();
+                        FetchedPlaylist fetched = response.body();
+                        String content = fetched == null ? null : fetched.content;
+                        String effectiveUrl = (fetched != null && fetched.finalUrl != null && !fetched.finalUrl.isEmpty())
+                                ? fetched.finalUrl : forwardUrl;
                         PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_DONE",
                                 "bytes=" + (content == null ? -1 : content.length())
                                         + " ms=" + (System.currentTimeMillis() - forwardFetchStart)
                                         + " hop=forward");
-                        if (content == null || !content.startsWith("#EXTM3U")) {
+                        if (!M3U8.isM3u8Content(content)) {
                             host.onPlayReadyUrl(expectedSessionId, originalUrl, upstreamHeaders);
                             return;
                         }
-                        submitPurifyAndProxy(expectedSessionId, generation, forwardUrl, content, upstreamHeaders);
+                        submitPurifyAndProxy(expectedSessionId, generation, effectiveUrl,
+                                M3U8.stripBomAndLeadingWhitespace(content), upstreamHeaders);
                     }
 
                     @Override
-                    public String convertResponse(okhttp3.Response response) throws Throwable {
-                        return PlaybackAssistant.readBoundedString(response, M3U8.MAX_PURIFY_CHARS);
+                    public FetchedPlaylist convertResponse(okhttp3.Response response) throws Throwable {
+                        String body = PlaybackAssistant.readBoundedString(response, M3U8.MAX_PURIFY_CHARS);
+                        String finalUrl = response.request() == null ? forwardUrl : response.request().url().toString();
+                        return new FetchedPlaylist(body, finalUrl);
                     }
 
                     @Override
-                    public void onError(Response<String> response) {
+                    public void onError(Response<FetchedPlaylist> response) {
                         super.onError(response);
                         if (!host.isSessionActive(expectedSessionId)) return;
                         PlaybackTrace.event(expectedSessionId, "M3U8_FETCH_FAIL", "hop=forward");
@@ -443,43 +461,52 @@ public final class PlaybackSessionCoordinator {
                                       final String sourceUrl, final String content,
                                       final HashMap<String, String> headers) {
         if (!host.isSessionActive(expectedSessionId)) return;
-        int lastSlash = sourceUrl.lastIndexOf('/');
-        final String baseUrl = lastSlash >= 0 ? sourceUrl.substring(0, lastSlash + 1) : sourceUrl;
+        int qIdx = sourceUrl.indexOf('?');
+        String cleanUrl = qIdx >= 0 ? sourceUrl.substring(0, qIdx) : sourceUrl;
+        int lastSlash = cleanUrl.lastIndexOf('/');
+        final String baseUrl = lastSlash >= 0 ? cleanUrl.substring(0, lastSlash + 1) : cleanUrl;
         final String currentSourceKey = host.sourceKey();
+        final boolean preserveTimeline = M3U8.hasSynchronizedTracks(content);
         if (m3u8PrepQueue == null) {
             m3u8PrepQueue = new BoundedPreparationQueue(ownerTag + "-m3u8-prep", 4);
         }
         m3u8PrepQueue.submit(
                 () -> host.isSessionActive(expectedSessionId) && RemoteServer.isPlaybackActive(generation),
                 () -> {
-                    M3U8.PurifyOutcome outcome = M3U8.purifyDetailed(baseUrl, content, currentSourceKey);
+                    M3U8.PurifyOutcome outcome = preserveTimeline
+                            ? null
+                            : M3U8.purifyDetailed(baseUrl, content, currentSourceKey);
+                    String outcomeMode = outcome == null ? "sync-tracks" : outcome.mode;
+                    int outcomeAds = outcome == null ? 0 : outcome.adCount;
+                    long outcomeCost = outcome == null ? 0L : outcome.costMs;
+                    String outcomeError = outcome == null ? "" : outcome.error;
                     PlaybackTrace.event(expectedSessionId, "M3U8_PURIFY_RESULT",
-                            "mode=" + outcome.mode + " ads=" + outcome.adCount
-                                    + " ms=" + outcome.costMs
-                                    + (outcome.error.length() == 0 ? "" : " error=" + outcome.error));
+                            "mode=" + outcomeMode + " ads=" + outcomeAds
+                                    + " ms=" + outcomeCost
+                                    + (outcomeError.length() == 0 ? "" : " error=" + outcomeError));
                     PlaybackTrace.dumpPlaylist(expectedSessionId, "raw", content);
-                    if (outcome.content != null) {
+                    if (outcome != null && outcome.content != null) {
                         PlaybackTrace.dumpPlaylist(expectedSessionId, "purified", outcome.content);
                     }
-                    String effectivePlaylist = outcome.content == null ? content : outcome.content;
+                    String effectivePlaylist = (outcome == null || outcome.content == null) ? content : outcome.content;
                     double candidateDurationSec = M3u8EvidenceFilter.totalDurationSeconds(effectivePlaylist);
                     if (!state.acceptCandidatePlaylistDuration(candidateDurationSec)) {
                         PlaybackTrace.event(expectedSessionId, "M3U8_ALIGNMENT_REJECT",
                                 "candidateSec=" + (int) candidateDurationSec);
                         return new PreparedPlaylist(null, null, "alignment-reject", "duration-mismatch",
-                                0, outcome.costMs, java.util.Collections.<String, String>emptyMap());
+                                0, outcomeCost, java.util.Collections.<String, String>emptyMap());
                     }
                     PlaybackAssistant.warmFirstSegmentAsync(M3U8.resolveAll(baseUrl, effectivePlaylist), headers);
                     Map<String, String> targets = new LinkedHashMap<>();
                     String proxyBase = "http://127.0.0.1:" + RemoteServer.serverPort
                             + "/m3u8-proxy/" + expectedSessionId + "/";
-                    String proxyContent = M3U8.resolveAndProxySegments(baseUrl, effectivePlaylist, upstream -> {
+                    String proxyContent = M3U8.resolveAndProxyAll(baseUrl, effectivePlaylist, upstream -> {
                         String id = java.util.UUID.randomUUID().toString();
                         targets.put(id, upstream);
                         return proxyBase + id;
                     });
-                    return new PreparedPlaylist(proxyContent, outcome.content, outcome.mode, outcome.error,
-                            outcome.adCount, outcome.costMs, targets);
+                    return new PreparedPlaylist(proxyContent, outcome == null ? null : outcome.content,
+                            outcomeMode, outcomeError, outcomeAds, outcomeCost, targets);
                 },
                 new BoundedPreparationQueue.Callback<PreparedPlaylist>() {
                     @Override
@@ -493,7 +520,8 @@ public final class PlaybackSessionCoordinator {
                             }
                             return;
                         }
-                        if (RemoteServer.putM3u8Session(generation, prepared.proxyContent, headers, prepared.targets) == null) {
+                        if (RemoteServer.putM3u8Session(generation, prepared.proxyContent, headers,
+                                prepared.targets, currentSourceKey, preserveTimeline) == null) {
                             return;
                         }
                         PlaybackTrace.event(expectedSessionId, "M3U8_PROXY_READY",
@@ -536,5 +564,15 @@ public final class PlaybackSessionCoordinator {
             }
         }
         return forwardUrl;
+    }
+
+    private static final class FetchedPlaylist {
+        final String content;
+        final String finalUrl;
+
+        FetchedPlaylist(String content, String finalUrl) {
+            this.content = content;
+            this.finalUrl = finalUrl;
+        }
     }
 }

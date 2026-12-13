@@ -54,6 +54,22 @@ public class PlaylistEntryStoreRaceTest {
         assertNull(registry.readPlaylist(a.opaque()));
     }
 
+    @Test public void dynamicSubPlaylistTargetsStayScopedToActiveSessionGeneration() {
+        PlaybackSessionRegistry registry = new PlaybackSessionRegistry();
+        PlaybackGeneration gen = registry.activate("activity", "sub-playlist-sess");
+        PlaylistEntry entry = registry.putIfActive(gen, "#EXTM3U\n", HeaderSnapshot.EMPTY,
+                Collections.singletonMap("child0", "https://cdn.example.com/1080p/index.m3u8"),
+                "cms_360", true);
+        assertNotNull(entry);
+        assertEquals("cms_360", entry.sourceKey());
+        assertTrue(entry.preserveTimeline());
+        assertTrue(entry.registerDynamicTarget("seg1", "https://cdn.example.com/1080p/seg1.ts"));
+        assertEquals("https://cdn.example.com/1080p/seg1.ts", registry.readTarget(gen.opaque(), "seg1"));
+
+        registry.deactivate(gen);
+        assertNull(registry.readTarget(gen.opaque(), "seg1"));
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             if (!latch.await(1, TimeUnit.SECONDS)) throw new AssertionError("barrier timeout");

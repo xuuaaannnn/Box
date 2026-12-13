@@ -74,6 +74,11 @@ public final class M3u8AdRuleSet {
             if (key.length() > 0 && normalizedKey.length() > 0) {
                 if (normalizedKey.equals(key) || normalizedKey.contains(key)) return true;
             }
+            if (normalizedKey.length() > 0) {
+                for (String alias : hostAliases) {
+                    if (normalizedKey.contains(alias)) return true;
+                }
+            }
             if (url != null && url.length() > 0) {
                 String lowerUrl = url.toLowerCase(Locale.US);
                 for (String alias : hostAliases) {
@@ -195,10 +200,20 @@ public final class M3u8AdRuleSet {
 
         defaults.add(new SourceRule(
                 "360zy",
-                Arrays.asList("360zy", "360zyapi"),
+                Arrays.asList("360zy", "360zyapi", "360zyzz", "cms_360", "guoluche"),
                 Collections.<String>emptyList(),
                 Collections.singletonList(
                         new double[]{5.0d, 5.0d, 5.0d, 2.567d}
+                ),
+                Collections.<String>emptySet()
+        ));
+
+        defaults.add(new SourceRule(
+                "iqiyizy",
+                Arrays.asList("iqiyizy", "iqiyizyapi", "ly166"),
+                Collections.<String>emptyList(),
+                Collections.singletonList(
+                        new double[]{4.0d, 4.0d, 4.0d, 4.0d, 1.567d}
                 ),
                 Collections.<String>emptySet()
         ));

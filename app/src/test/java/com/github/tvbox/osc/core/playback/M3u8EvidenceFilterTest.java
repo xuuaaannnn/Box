@@ -139,4 +139,57 @@ public class M3u8EvidenceFilterTest {
                 "#EXTM3U\n#EXTINF:6.0,\na.ts\n#EXTINF:6.0,\nb.ts\n#EXTINF:6.0,\nc.ts\n#EXT-X-ENDLIST"), 0.001d);
         assertEquals(0.0d, M3u8EvidenceFilter.totalDurationSeconds("#EXTM3U\n#EXTINF:6.0,\nlive.ts"), 0.001d);
     }
+
+    @Test
+    public void bomLeadingWhitespaceAndPostRollFingerprintAreStripped() {
+        StringBuilder sb = new StringBuilder("\uFEFF\n  #EXTM3U\n#EXT-X-TARGETDURATION:6\n");
+        for (int i = 0; i < 30; i++) {
+            sb.append("#EXTINF:6.000,\nhttps://vod.guoluche.com/20261119/main/s").append(i).append(".ts\n");
+        }
+        // Mid-roll + trailing post-roll 360zyzz ad block [5.0, 5.0, 5.0, 2.567]
+        sb.append("#EXT-X-DISCONTINUITY\n");
+        sb.append("#EXTINF:5.000,\nhttps://vod.guoluche.com/20261119/main/ad1.ts\n");
+        sb.append("#EXTINF:5.000,\nhttps://vod.guoluche.com/20261119/main/ad2.ts\n");
+        sb.append("#EXTINF:5.000,\nhttps://vod.guoluche.com/20261119/main/ad3.ts\n");
+        sb.append("#EXTINF:2.567,\nhttps://vod.guoluche.com/20261119/main/ad4.ts\n");
+        sb.append("#EXT-X-ENDLIST\n");
+
+        M3u8EvidenceFilter.FilterOutcome outcome = M3u8EvidenceFilter.filterExplicit(
+                sb.toString(), "https://vod.guoluche.com/20261119/main/index.m3u8", "cms_360",
+                M3u8AdRuleSet.createDefault());
+
+        assertNotNull(outcome.content);
+        assertEquals("fingerprint", outcome.mode);
+        assertEquals(4, outcome.removedSegments);
+        assertFalse(outcome.content.contains("ad1.ts"));
+        assertTrue(outcome.content.contains("s29.ts"));
+    }
+
+    @Test
+    public void liveAuditedIqiyizyFingerprintRemovesInjectedAdBlock() {
+        StringBuilder sb = new StringBuilder("#EXTM3U\n#EXT-X-TARGETDURATION:6\n");
+        for (int i = 0; i < 25; i++) {
+            sb.append("#EXTINF:6.000,\nhttps://play.ly166.com:65/stream/show/seg").append(i).append(".ts\n");
+        }
+        sb.append("#EXT-X-DISCONTINUITY\n");
+        sb.append("#EXTINF:4.000,\nhttps://play.ly166.com:65/stream/show/ad1.ts\n");
+        sb.append("#EXTINF:4.000,\nhttps://play.ly166.com:65/stream/show/ad2.ts\n");
+        sb.append("#EXTINF:4.000,\nhttps://play.ly166.com:65/stream/show/ad3.ts\n");
+        sb.append("#EXTINF:4.000,\nhttps://play.ly166.com:65/stream/show/ad4.ts\n");
+        sb.append("#EXTINF:1.567,\nhttps://play.ly166.com:65/stream/show/ad5.ts\n");
+        sb.append("#EXT-X-DISCONTINUITY\n");
+        for (int i = 25; i < 40; i++) {
+            sb.append("#EXTINF:6.000,\nhttps://play.ly166.com:65/stream/show/seg").append(i).append(".ts\n");
+        }
+        sb.append("#EXT-X-ENDLIST\n");
+
+        M3u8EvidenceFilter.FilterOutcome outcome = M3u8EvidenceFilter.filterExplicit(
+                sb.toString(), "https://play.ly166.com:65/stream/show/index.m3u8",
+                "www_iqiyizyapi_com_provide_vod", M3u8AdRuleSet.createDefault());
+
+        assertNotNull(outcome.content);
+        assertEquals("fingerprint", outcome.mode);
+        assertEquals(5, outcome.removedSegments);
+        assertFalse(outcome.content.contains("ad5.ts"));
+    }
 }

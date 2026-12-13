@@ -35,6 +35,7 @@ public final class M3u8ProxyEngine implements AutoCloseable {
         boolean isSuccessful();
         TransportBody body();
         String header(String name);
+        default String finalUrl() { return null; }
         @Override void close() throws IOException;
     }
     public interface TransportBody {
@@ -53,10 +54,11 @@ public final class M3u8ProxyEngine implements AutoCloseable {
         private final long elapsedMs;
         private final boolean clientAbort;
         private final boolean mediaStream;
+        private final String finalUrl;
 
         private Result(int statusCode, String message, InputStream stream, long contentLength,
                        String contentType, Map<String, String> headers, long elapsedMs,
-                       boolean clientAbort, boolean mediaStream) {
+                       boolean clientAbort, boolean mediaStream, String finalUrl) {
             this.statusCode = statusCode;
             this.message = message;
             this.stream = stream;
@@ -67,16 +69,17 @@ public final class M3u8ProxyEngine implements AutoCloseable {
             this.elapsedMs = elapsedMs;
             this.clientAbort = clientAbort;
             this.mediaStream = mediaStream;
+            this.finalUrl = finalUrl;
         }
 
         private static Result fixed(int statusCode, String message, long elapsedMs, boolean clientAbort) {
             return new Result(statusCode, message, new ByteArrayInputStream(new byte[0]), 0L,
-                    "text/plain", Collections.<String, String>emptyMap(), elapsedMs, clientAbort, false);
+                    "text/plain", Collections.<String, String>emptyMap(), elapsedMs, clientAbort, false, null);
         }
 
-        private static Result cached(WarmSegmentCache.Entry entry, long elapsedMs) {
+        private static Result cached(WarmSegmentCache.Entry entry, long elapsedMs, String target) {
             return new Result(200, "", new ByteArrayInputStream(entry.data), entry.data.length,
-                    entry.contentType, Collections.<String, String>emptyMap(), elapsedMs, false, true);
+                    entry.contentType, Collections.<String, String>emptyMap(), elapsedMs, false, true, target);
         }
 
         public int statusCode() { return statusCode; }
@@ -88,6 +91,7 @@ public final class M3u8ProxyEngine implements AutoCloseable {
         public long elapsedMs() { return elapsedMs; }
         public boolean clientAbort() { return clientAbort; }
         public boolean isUpstreamStream() { return mediaStream; }
+        public String finalUrl() { return finalUrl; }
     }
 
     private final int maxAttempts;
@@ -129,7 +133,7 @@ public final class M3u8ProxyEngine implements AutoCloseable {
             WarmSegmentCache.Entry hit = warmCache.get(target);
             if (hit != null) {
                 emit(sessionId, "M3U8_PROXY_SEGMENT_WARM_HIT", "origin=local-proxy bytes=" + hit.data.length);
-                return Result.cached(hit, elapsed(started));
+                return Result.cached(hit, elapsed(started), target);
             }
         }
         ProxyAdmissionController.PermitLease lease = null;
@@ -157,8 +161,10 @@ public final class M3u8ProxyEngine implements AutoCloseable {
             copyHeader(upstream, responseHeaders, "Expires");
             UpstreamInputStream stream = new UpstreamInputStream(body.byteStream(), exchange, lease,
                     sessionId, streamBudgetMs, clock, trace);
+            String resolvedFinalUrl = upstream.finalUrl();
+            if (resolvedFinalUrl == null || resolvedFinalUrl.length() == 0) resolvedFinalUrl = target;
             Result result = new Result(upstream.code(), "", stream, body.contentLength(),
-                    body.contentType(), responseHeaders, elapsed(started), false, true);
+                    body.contentType(), responseHeaders, elapsed(started), false, true, resolvedFinalUrl);
             emit(sessionId, "M3U8_PROXY_SEGMENT_READY", "origin=local-proxy status=" + upstream.code()
                     + " bytes=" + body.contentLength() + " ms=" + elapsed(started));
             handedOff = true;

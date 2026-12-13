@@ -714,6 +714,54 @@ public class M3U8Test {
     }
 
     @Test
+    public void resolveAndProxyAllRewritesMultiVariantMasterSubPlaylistsAndDetectsBomAndSyncTracks() {
+        String master = "\uFEFF\n#EXTM3U\r\n"
+                + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\",NAME=\"zh\",URI=\"audio/zh.m3u8\"\r\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=1500000\r\n"
+                + "720p/index.m3u8\r\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=3500000\r\n"
+                + "1080p/index.m3u8?token=xyz\r\n";
+        assertTrue(M3U8.isM3u8Content(master));
+        assertTrue(M3U8.hasSynchronizedTracks(master));
+        assertTrue(M3U8.isPlaylistResponse("https://cdn.example.com/play?id=1", "application/vnd.apple.mpegurl"));
+        assertTrue(M3U8.isDirectNonHlsMediaUrl("https://cdn.example.com/movie.mp4?token=1"));
+        assertFalse(M3U8.isDirectNonHlsMediaUrl("https://cdn.example.com/play?token=1"));
+
+        java.util.LinkedHashMap<String, String> targets = new java.util.LinkedHashMap<>();
+        AtomicInteger seq = new AtomicInteger();
+        String proxied = M3U8.resolveAndProxyAll("https://cdn.example.com/hls/", master, upstream -> {
+            String id = "sub" + seq.incrementAndGet();
+            targets.put(id, upstream);
+            return "http://127.0.0.1:9978/m3u8-proxy/sess/" + id;
+        });
+
+        assertTrue(proxied.startsWith("#EXTM3U"));
+        assertEquals(3, targets.size());
+        assertEquals("https://cdn.example.com/hls/audio/zh.m3u8", targets.get("sub1"));
+        assertEquals("https://cdn.example.com/hls/720p/index.m3u8", targets.get("sub2"));
+        assertEquals("https://cdn.example.com/hls/1080p/index.m3u8?token=xyz", targets.get("sub3"));
+        assertTrue(proxied.contains("URI=\"http://127.0.0.1:9978/m3u8-proxy/sess/sub1\""));
+        assertTrue(proxied.contains("http://127.0.0.1:9978/m3u8-proxy/sess/sub2"));
+        assertTrue(proxied.contains("http://127.0.0.1:9978/m3u8-proxy/sess/sub3"));
+    }
+
+    @Test
+    public void bomPrefixedPlaylistIsPurifiedWithoutSkipping() {
+        String content = "\uFEFF  \n#EXTM3U\n#EXT-X-TARGETDURATION:6\n"
+                + segs("http://cdn.a.com/v/seg", 1, 10, "5.5")
+                + "#EXT-X-DISCONTINUITY\n"
+                + segs("http://ad.b.com/banner/ad", 1, 2, "3.0")
+                + "#EXT-X-DISCONTINUITY\n"
+                + segs("http://cdn.a.com/v/seg", 11, 16, "5.5")
+                + "#EXT-X-ENDLIST\n";
+        M3U8.PurifyOutcome outcome = M3U8.purifyDetailed("http://cdn.a.com/v/", content);
+        assertNotNull(outcome.content);
+        assertEquals(2, outcome.adCount);
+        assertFalse(outcome.content.contains("ad.b.com"));
+        assertTrue(outcome.content.startsWith("#EXTM3U"));
+    }
+
+    @Test
     public void linearPrefixDomainAndFinalizerMatchFrozenLegacyOracle() throws Exception {
         final long seed = 0x51A7L;
         Random random = new Random(seed);

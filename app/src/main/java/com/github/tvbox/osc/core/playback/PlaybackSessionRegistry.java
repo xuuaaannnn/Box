@@ -45,8 +45,15 @@ public final class PlaybackSessionRegistry {
 
     public synchronized PlaylistEntry putIfActive(PlaybackGeneration generation, String playlist,
                                                   HeaderSnapshot headers, Map<String, String> targets) {
+        return putIfActive(generation, playlist, headers, targets, "", false);
+    }
+
+    public synchronized PlaylistEntry putIfActive(PlaybackGeneration generation, String playlist,
+                                                  HeaderSnapshot headers, Map<String, String> targets,
+                                                  String sourceKey, boolean preserveTimeline) {
         if (!isActive(generation)) return null;
-        PlaylistEntry entry = new PlaylistEntry(generation, entryVersions.incrementAndGet(), playlist, headers, targets);
+        PlaylistEntry entry = new PlaylistEntry(generation, entryVersions.incrementAndGet(),
+                playlist, headers, targets, sourceKey, preserveTimeline);
         entries.put(generation.opaque(), entry);
         return entry;
     }

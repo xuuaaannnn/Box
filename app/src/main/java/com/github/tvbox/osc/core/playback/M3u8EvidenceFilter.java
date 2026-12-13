@@ -126,11 +126,13 @@ public final class M3u8EvidenceFilter {
      * Computes total HLS VOD duration in seconds from #EXTINF tags. Returns <= 0 if invalid or live.
      */
     public static double totalDurationSeconds(String m3u8Content) {
-        if (m3u8Content == null || !m3u8Content.startsWith("#EXTM3U")) return 0.0d;
-        if (!m3u8Content.contains("#EXT-X-ENDLIST") || m3u8Content.contains("#EXT-X-STREAM-INF")) return 0.0d;
+        if (m3u8Content == null) return 0.0d;
+        String cleaned = stripBomAndLeadingWhitespace(m3u8Content);
+        if (!cleaned.startsWith("#EXTM3U")) return 0.0d;
+        if (!cleaned.contains("#EXT-X-ENDLIST") || cleaned.contains("#EXT-X-STREAM-INF")) return 0.0d;
         double sum = 0.0d;
         int count = 0;
-        String[] lines = m3u8Content.replace("\r\n", "\n").replace('\r', '\n').split("\n");
+        String[] lines = cleaned.replace("\r\n", "\n").replace('\r', '\n').split("\n");
         for (String raw : lines) {
             String line = raw.trim();
             if (line.startsWith("#EXTINF:")) {
@@ -144,6 +146,21 @@ public final class M3u8EvidenceFilter {
         return count > 0 ? sum : 0.0d;
     }
 
+    public static String stripBomAndLeadingWhitespace(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        int i = 0;
+        int len = raw.length();
+        while (i < len) {
+            char c = raw.charAt(i);
+            if (c == '\uFEFF' || c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                i++;
+            } else {
+                break;
+            }
+        }
+        return i == 0 ? raw : raw.substring(i);
+    }
+
     private static FilterOutcome filterInternal(String resolvedPlaylist, String playlistUrl,
                                                 String sourceKey, M3u8AdRuleSet ruleSet,
                                                 boolean runExplicit, boolean runForeign) {
@@ -151,7 +168,8 @@ public final class M3u8EvidenceFilter {
             return FilterOutcome.none("empty");
         }
         M3u8AdRuleSet rules = ruleSet == null ? M3u8AdRuleSet.getActive() : ruleSet;
-        String normalized = resolvedPlaylist.replace("\r\n", "\n").replace('\r', '\n');
+        String normalized = stripBomAndLeadingWhitespace(resolvedPlaylist)
+                .replace("\r\n", "\n").replace('\r', '\n');
         String[] rawLines = normalized.split("\n", -1);
         if (rawLines.length == 0 || !rawLines[0].trim().startsWith("#EXTM3U")) {
             return FilterOutcome.none("not-m3u8");
@@ -328,14 +346,14 @@ public final class M3u8EvidenceFilter {
                 }
             }
 
-            // 4. fingerprint: must be bounded by DISCONTINUITY on BOTH start and end
+            // 4. fingerprint: discontinuity-bounded at start, bounded by DISCONTINUITY or ENDLIST at end
             if (!fingerprints.isEmpty() && blocks.size() > 1) {
                 for (int b = 0; b <= maxBlock; b++) {
                     List<Segment> block = blocks.get(b);
                     if (block == null || block.isEmpty()) continue;
                     boolean hasStartDisc = block.get(0).discontinuityBefore;
-                    boolean hasEndDisc = (b < maxBlock) && blocks.containsKey(b + 1);
-                    if (!hasStartDisc || !hasEndDisc) continue;
+                    boolean hasEndBoundary = (b == maxBlock) || blocks.containsKey(b + 1);
+                    if (!hasStartDisc || !hasEndBoundary) continue;
                     if (matchesAnyFingerprint(block, fingerprints, rules.fingerprintTolerance())) {
                         for (Segment seg : block) {
                             if (seg.dropReason == null) seg.dropReason = "fingerprint";
